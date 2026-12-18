@@ -122,6 +122,11 @@ export function formatBlock(value) {
   return info.kind === 'training' ? info.block : 1;
 }
 
+/** Заглавная первая буква у каждого слова имени (после пробела или дефиса): «иван иванов» → «Иван Иванов». */
+export function capitalizeNameWords(value) {
+  return String(value ?? '').replace(/(^|[\s-])([a-zа-яё])/giu, (m, sep, ch) => sep + ch.toUpperCase());
+}
+
 export const MONTHS_SHORT = ['янв', 'фев', 'мар', 'апр', 'май', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
 export const MONTHS_NOMINATIVE = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'];
 export const MONTHS_GENITIVE = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];

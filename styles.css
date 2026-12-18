@@ -772,7 +772,8 @@ main {
 }
 
 .pay-row {
-  padding: 9px 0;
+  /* Кнопка-монетка сдвинута левее от края экрана, чтобы удобнее нажимать на телефоне */
+  padding: 9px 12px 9px 0;
   border-bottom: 1px solid var(--border);
 }
 

@@ -17,6 +17,7 @@ import {
   isServiceFormat,
   isTrainingFormat,
   formatBlock,
+  capitalizeNameWords,
   parseAmount,
   formatAmount,
   formatCompact,
@@ -171,6 +172,17 @@ test('Форматы оплат: тренировки и ведение, под�
   assert.equal(isTrainingFormat({ block: 2 }), true);
   assert.equal(formatBlock('4'), 4);
   assert.equal(formatBlock('1m'), 1);
+});
+
+test('capitalizeNameWords: заглавная буква у каждого слова имени', () => {
+  assert.equal(capitalizeNameWords('иван иванов'), 'Иван Иванов');
+  assert.equal(capitalizeNameWords('степан степанов'), 'Степан Степанов');
+  assert.equal(capitalizeNameWords('анна-мария петрова'), 'Анна-Мария Петрова');
+  assert.equal(capitalizeNameWords('Иван иванов'), 'Иван Иванов');
+  assert.equal(capitalizeNameWords('  иван   петров '), '  Иван   Петров ');
+  assert.equal(capitalizeNameWords('ivan petrov'), 'Ivan Petrov');
+  assert.equal(capitalizeNameWords(''), '');
+  assert.equal(capitalizeNameWords(null), '');
 });
 
 test('blockWord / blockLabel: правильные формы слова «тренировка»', () => {

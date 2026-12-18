@@ -10,6 +10,7 @@ import {
   formatBlock,
   PAYMENT_FORMATS,
   DEFAULT_FORMAT,
+  capitalizeNameWords,
   todayStr,
   monthStartStr,
   monthEndStr,
@@ -679,8 +680,12 @@ function addPayment() {
   });
   persist();
   playAdd();
+  // После добавления очищаем все поля формы: имя, сумма, формат и дата (дата — снова сегодня).
   nameInput.value = '';
   amountInput.value = '';
+  const formatSelect = $('addFormat');
+  if (formatSelect) formatSelect.value = DEFAULT_FORMAT;
+  setDateValue('addDate', todayStr());
   renderPayments();
 
   const first = $('paymentsList').querySelector('.pay-row');
@@ -2392,6 +2397,28 @@ window.addEventListener('touchstart', unlockSoundsOnce, { capture: true, passive
 const splashEnterBtn = $('splashEnter');
 if (splashEnterBtn) splashEnterBtn.addEventListener('click', startSplashLogo);
 
+// Имя: первая буква каждого слова заглавная автоматически (в т.ч. после пробела).
+function bindNameCapitalization(input) {
+  if (!input) return;
+  input.addEventListener('input', () => {
+    const value = input.value;
+    const next = capitalizeNameWords(value);
+    if (next === value) return;
+    const start = input.selectionStart;
+    const end = input.selectionEnd;
+    input.value = next;
+    if (document.activeElement === input && typeof start === 'number' && typeof end === 'number') {
+      try {
+        input.setSelectionRange(start, end);
+      } catch {
+        /* игнорируем */
+      }
+    }
+  });
+}
+bindNameCapitalization($('addName'));
+bindNameCapitalization($('editName'));
+
 $('themeToggle').addEventListener('click', () => {
   applyTheme(theme === 'dark' ? 'light' : 'dark');
 });
@@ -2406,7 +2433,10 @@ $('paymentsList').addEventListener('click', (event) => {
   if (!row) return;
   const id = row.dataset.id;
   if (event.target.closest('[data-action="toggle-paid"]')) {
-    playCoin();
+    const p = findPayment(id);
+    // Снятие галочки («не оплачено») — прежний синтезированный звон; повторное нажатие («оплачено») — звук монеты.
+    if (p && p.paid) playCoin();
+    else playAdd();
     togglePaid(id);
     return;
   }

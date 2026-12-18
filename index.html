@@ -98,7 +98,7 @@
       <div class="payments-top">
         <form class="add-form" id="addForm" autocomplete="off" novalidate>
           <div class="add-grid">
-            <input class="inp add-name" id="addName" name="name" type="text" placeholder="имя" maxlength="60" aria-label="имя оплаты" enterkeyhint="next">
+            <input class="inp add-name" id="addName" name="name" type="text" placeholder="имя" maxlength="60" aria-label="имя оплаты" autocapitalize="words" autocomplete="off" enterkeyhint="next">
             <input class="inp inp-amount add-amount" id="addAmount" name="amount" type="text" inputmode="decimal" placeholder="сумма" maxlength="15" aria-label="сумма" enterkeyhint="next">
             <span class="block-field add-format">
               <select class="inp block-select" id="addFormat" name="format" aria-label="формат">
@@ -414,7 +414,7 @@
 
       <label class="form-field">
         <span class="form-label">имя</span>
-        <input class="inp inp-block" id="editName" type="text" maxlength="60" autocomplete="off">
+        <input class="inp inp-block" id="editName" type="text" maxlength="60" autocomplete="off" autocapitalize="words">
       </label>
 
       <div class="form-row">
