@@ -1,0 +1,210 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  DATA_KEY,
+  SCHEDULE_KEY,
+  normalizePayment,
+  normalizeTraining,
+  normalizeEvent,
+  normalizeTombstone,
+  loadData,
+  saveData,
+  loadScheduleSettings,
+  saveScheduleSettings,
+} from '../js/storage.js';
+
+function makeStorage() {
+  const map = new Map();
+  return {
+    getItem: (k) => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => {
+      map.set(k, String(v));
+    },
+    removeItem: (k) => {
+      map.delete(k);
+    },
+  };
+}
+
+test('normalizePayment: блок из block/kind, старые записи → block 1, updatedAt', () => {
+  const p1 = normalizePayment({ id: 'a', name: '  Костя ', amount: '5 000', block: 8, date: '2026-01-02', paid: true, createdAt: 5 });
+  assert.deepEqual(p1, { id: 'a', name: 'Костя', amount: 5000, block: 8, date: '2026-01-02', paid: true, createdAt: 5, updatedAt: 5 });
+  const oldMonth = normalizePayment({ id: 'b', name: 'Старое', amount: 100, kind: 'month', date: '2026-01-01', paid: false });
+  assert.equal(oldMonth.block, 1);
+  assert.equal('kind' in oldMonth, false);
+  assert.ok(oldMonth.updatedAt > 0);
+  const stamped = normalizePayment({ id: 'c', name: 'X', amount: 10, block: 4, date: '2026-01-01', createdAt: 5, updatedAt: 99 });
+  assert.equal(stamped.updatedAt, 99);
+  const badBlock = normalizePayment({ id: 'c', name: 'X', amount: 10, block: 5, date: '2026-01-01' });
+  assert.equal(badBlock.block, 1);
+  assert.equal(normalizePayment({ name: '', amount: 10, date: '2026-01-01' }), null);
+  assert.equal(normalizePayment({ name: 'X', amount: 0, date: '2026-01-01' }), null);
+  assert.equal(normalizePayment({ name: 'X', amount: 10, date: '2026-02-30' }), null);
+});
+
+test('normalizeTraining: привязка к оплате, дата, id, updatedAt', () => {
+  const t = normalizeTraining({ id: 't1', paymentId: 'p1', date: '2026-01-04', createdAt: 10 });
+  assert.deepEqual(t, { id: 't1', paymentId: 'p1', date: '2026-01-04', createdAt: 10, updatedAt: 10 });
+  const noId = normalizeTraining({ paymentId: 'p1', date: '2026-01-04' });
+  assert.ok(noId.id);
+  assert.equal(noId.createdAt > 0, true);
+  assert.equal(normalizeTraining({ id: 'x', paymentId: '', date: '2026-01-04' }), null);
+  assert.equal(normalizeTraining({ id: 'x', paymentId: 'p1', date: '2026-02-30' }), null);
+  assert.equal(normalizeTraining(null), null);
+});
+
+test('normalizeEvent: заголовок, дата, время начала кратно 30 мин, длительность из списка', () => {
+  const ev = normalizeEvent({ id: 'e1', title: '  Тренировка  ', date: '2026-12-18', start: 480, duration: 90, createdAt: 7 });
+  assert.deepEqual(ev, {
+    id: 'e1',
+    title: 'Тренировка',
+    date: '2026-12-18',
+    start: 480,
+    duration: 90,
+    createdAt: 7,
+    updatedAt: 7,
+  });
+  assert.equal(normalizeEvent({ title: '', date: '2026-12-18', start: 480, duration: 60 }), null);
+  assert.equal(normalizeEvent({ title: 'X', date: '2026-02-30', start: 480, duration: 60 }), null);
+  assert.equal(normalizeEvent({ title: 'X', date: '2026-12-18', start: 470, duration: 60 }), null);
+  assert.equal(normalizeEvent({ title: 'X', date: '2026-12-18', start: 1440, duration: 60 }), null);
+  assert.equal(normalizeEvent({ title: 'X', date: '2026-12-18', start: 480, duration: 45 }), null);
+  assert.equal(normalizeEvent({ title: 'X', date: '2026-12-18', start: 480, duration: 60, deleted: true }), null);
+  assert.equal(normalizeEvent(null), null);
+  assert.equal(normalizeTombstone({ id: 'p1', updatedAt: 5, deleted: true }).id, 'p1');
+  assert.equal(normalizeTombstone({ id: '', updatedAt: 5 }), null);
+  assert.equal(normalizeTombstone({ id: 'x' }), null);
+  assert.equal(normalizeTombstone({ id: 'x', updatedAt: 'плохо' }), null);
+});
+
+test('loadData: старый формат version 1 с kind читается как version 3 с block 1', () => {
+  globalThis.localStorage = makeStorage();
+  localStorage.setItem(
+    DATA_KEY,
+    JSON.stringify({
+      version: 1,
+      payments: [
+        { id: 'p1', name: 'Костя', amount: 5000, kind: 'month', date: '2026-01-02', paid: true, createdAt: 5 },
+        { id: 'p2', name: 'Дима', amount: 1000, kind: 'once', date: '2026-01-01', paid: false, createdAt: 3 },
+      ],
+    }),
+  );
+  const d = loadData();
+  assert.equal(d.version, 3);
+  assert.deepEqual(d.trainings, []);
+  assert.deepEqual(d.events, []);
+  assert.deepEqual(d.deletedPayments, []);
+  assert.deepEqual(d.deletedTrainings, []);
+  assert.deepEqual(
+    d.payments.map((p) => [p.name, p.block, p.paid, 'kind' in p, p.updatedAt]),
+    [
+      ['Костя', 1, true, false, 5],
+      ['Дима', 1, false, false, 3],
+    ],
+  );
+});
+
+test('loadData: отметки без оплаты и с плохой датой отбрасываются, дубли id получают новый id', () => {
+  globalThis.localStorage = makeStorage();
+  localStorage.setItem(
+    DATA_KEY,
+    JSON.stringify({
+      version: 2,
+      payments: [{ id: 'p1', name: 'Костя', amount: 5000, block: 4, date: '2026-01-02', paid: true, createdAt: 5 }],
+      trainings: [
+        { id: 't1', paymentId: 'p1', date: '2026-01-04', createdAt: 1 },
+        { id: 't1', paymentId: 'p1', date: '2026-01-06', createdAt: 2 },
+        { id: 't2', paymentId: 'нет', date: '2026-01-05', createdAt: 3 },
+        { id: 't3', paymentId: 'p1', date: '2026-02-30', createdAt: 4 },
+        null,
+      ],
+    }),
+  );
+  const d = loadData();
+  assert.equal(d.payments.length, 1);
+  assert.equal(d.payments[0].block, 4);
+  assert.equal(d.trainings.length, 2);
+  assert.equal(new Set(d.trainings.map((t) => t.id)).size, 2);
+  assert.deepEqual(d.trainings.map((t) => t.date), ['2026-01-04', '2026-01-06']);
+
+  globalThis.localStorage = makeStorage();
+  assert.deepEqual(loadData(), {
+    version: 3,
+    payments: [],
+    trainings: [],
+    events: [],
+    deletedPayments: [],
+    deletedTrainings: [],
+  });
+});
+
+test('loadData: события расписания и надгробия читаются и фильтруются', () => {
+  globalThis.localStorage = makeStorage();
+  localStorage.setItem(
+    DATA_KEY,
+    JSON.stringify({
+      version: 3,
+      payments: [{ id: 'p1', name: 'Костя', amount: 5000, block: 4, date: '2026-01-02', paid: true, createdAt: 5, updatedAt: 5 }],
+      trainings: [],
+      events: [
+        { id: 'e1', title: 'Зал', date: '2026-12-18', start: 480, duration: 60, createdAt: 1, updatedAt: 1 },
+        { id: 'e1', title: 'Дубль', date: '2026-12-18', start: 600, duration: 60, createdAt: 2 },
+        { id: 'e2', title: 'Плохая', date: '2026-12-18', start: 481, duration: 60 },
+        null,
+      ],
+      deletedPayments: [
+        { id: 'p1', updatedAt: 1 }, // активная запись важнее надгробия
+        { id: 'old', updatedAt: 10 },
+        { id: 'old', updatedAt: 20 }, // берётся более свежее
+        { id: '', updatedAt: 5 },
+      ],
+      deletedTrainings: [{ id: 'told', updatedAt: 7 }],
+    }),
+  );
+  const d = loadData();
+  assert.equal(d.payments.length, 1);
+  assert.equal(d.trainings.length, 0);
+  assert.equal(d.events.length, 2);
+  assert.equal(new Set(d.events.map((e) => e.id)).size, 2);
+  assert.deepEqual(d.deletedPayments, [{ id: 'old', updatedAt: 20 }]);
+  assert.deepEqual(d.deletedTrainings, [{ id: 'told', updatedAt: 7 }]);
+});
+
+test('saveData: пишет version 3 с оплатами, отметками, событиями и надгробиями', () => {
+  globalThis.localStorage = makeStorage();
+  const data = {
+    payments: [{ id: 'p1', name: 'Костя', amount: 5000, block: 4, date: '2026-01-02', paid: true, createdAt: 5, updatedAt: 5 }],
+    trainings: [{ id: 't1', paymentId: 'p1', date: '2026-01-04', createdAt: 10, updatedAt: 10 }],
+    events: [{ id: 'e1', title: 'Зал', date: '2026-12-18', start: 480, duration: 60, createdAt: 1, updatedAt: 1 }],
+    deletedPayments: [{ id: 'x', updatedAt: 2 }],
+    deletedTrainings: [{ id: 'y', updatedAt: 3 }],
+  };
+  assert.equal(saveData(data), true);
+  const raw = JSON.parse(localStorage.getItem(DATA_KEY));
+  assert.equal(raw.version, 3);
+  assert.deepEqual(raw.payments, data.payments);
+  assert.deepEqual(raw.trainings, data.trainings);
+  assert.deepEqual(raw.events, data.events);
+  assert.deepEqual(raw.deletedPayments, data.deletedPayments);
+  assert.deepEqual(raw.deletedTrainings, data.deletedTrainings);
+  assert.equal(saveData({ payments: [] }), true);
+  assert.deepEqual(JSON.parse(localStorage.getItem(DATA_KEY)), {
+    version: 3,
+    payments: [],
+    trainings: [],
+    events: [],
+    deletedPayments: [],
+    deletedTrainings: [],
+  });
+});
+
+test('настройки расписания хранятся локально отдельным ключом', () => {
+  globalThis.localStorage = makeStorage();
+  assert.equal(localStorage.getItem(SCHEDULE_KEY), null);
+  assert.deepEqual(loadScheduleSettings(), { view: 'day', from: 7, to: 23 });
+  assert.equal(saveScheduleSettings({ view: 'week', from: 8, to: 21 }), true);
+  assert.deepEqual(JSON.parse(localStorage.getItem(SCHEDULE_KEY)), { view: 'week', from: 8, to: 21 });
+  assert.deepEqual(loadScheduleSettings(), { view: 'week', from: 8, to: 21 });
+  localStorage.setItem(SCHEDULE_KEY, 'не json');
+  assert.deepEqual(loadScheduleSettings(), { view: 'day', from: 7, to: 23 });
+});

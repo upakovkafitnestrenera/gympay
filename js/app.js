@@ -1,0 +1,2313 @@
+// Gym&Pay — состояние, роутинг, рендер и обработка событий.
+
+import {
+  blockOf,
+  blockLabel,
+  blockWord,
+  todayStr,
+  monthStartStr,
+  monthEndStr,
+  endOfMonthOf,
+  isValidDateStr,
+  parseAmount,
+  formatAmount,
+  formatDateShort,
+  computeMoneyRange,
+  computeTrainingsByDates,
+  computeContractSummary,
+  monthlyRange,
+  monthKeyOfDate,
+  isValidMonthKey,
+  makeBackup,
+  parseBackup,
+  marksOf,
+  contractOf,
+  contractGroups,
+  sortPaymentsNewest,
+  reconcileTrainings,
+  addDaysStr,
+  addMonthsStr,
+  startOfWeekStr,
+  weekdayOfDate,
+  formatDayHeader,
+  formatMonthHeader,
+  formatWeekRange,
+  minutesToTime,
+  durationLabel,
+  normalizeScheduleSettings,
+  eventSegmentsOnDay,
+  isRangeFree,
+  parseDateStr,
+  daysInMonth,
+  EVENT_DURATIONS,
+  SCHEDULE_VIEWS,
+  SLOT_MINUTES,
+  WEEKDAYS_SHORT,
+} from './logic.js';
+import {
+  loadData,
+  saveData,
+  loadTheme,
+  saveTheme,
+  makeId,
+  loadDeviceCodeHash,
+  saveDeviceCodeHash,
+  loadDeviceCode,
+  saveDeviceCode,
+  loadAccessCache,
+  saveAccessCache,
+  loadSyncMeta,
+  saveSyncMeta,
+  loadScheduleSettings,
+  saveScheduleSettings,
+} from './storage.js';
+import {
+  ACCESS_OPEN,
+  parseAccessList,
+  findAccessStatus,
+  verifyAccessCode,
+  normalizeCode,
+  formatCode,
+} from './codes.js';
+import { renderMoneyChart, renderTrainingsChart, clearChart, monthTitle } from './charts.js';
+import {
+  playCoin,
+  playTap,
+  playPick,
+  playAdd,
+  playMarkAdd,
+  playMarkRemove,
+  playDate,
+  playSlot,
+  playEventSaved,
+  playEventDeleted,
+  playSwipe,
+} from './sound.js';
+import {
+  syncEnabled,
+  pullSnapshot,
+  pushSnapshot,
+  mergeSyncRecords,
+  syncListCoveredBy,
+  splitSyncSnapshot,
+} from './sync.js';
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const PAGES = ['trainings', 'payments', 'schedule', 'contracts', 'instructions'];
+const TITLES = {
+  trainings: 'ТРЕНИРОВКИ',
+  payments: 'ОПЛАТЫ',
+  schedule: 'РАСПИСАНИЕ',
+  contracts: 'КОНТРАКТЫ',
+  instructions: 'ИНСТРУКЦИЯ',
+};
+const APP_NAME = 'Gym&Pay';
+const HINT_MONEY = 'нажмите на столбец — покажу подробно';
+const HINT_TRAININGS = 'нажмите на столбец — покажу даты и имена';
+const DATE_PLACEHOLDER = 'дд.мм.гггг';
+
+const $ = (id) => document.getElementById(id);
+
+/* ------------------------------ Состояние ------------------------------ */
+
+const initialData = loadData();
+let payments = initialData.payments;
+let trainings = initialData.trainings;
+let events = Array.isArray(initialData.events) ? initialData.events : [];
+let deletedPayments = Array.isArray(initialData.deletedPayments) ? initialData.deletedPayments : [];
+let deletedTrainings = Array.isArray(initialData.deletedTrainings) ? initialData.deletedTrainings : [];
+let theme = loadTheme();
+let currentPage = 'trainings';
+let guideMode = false;
+let editId = null;
+let editBlock = 1;
+let selectedTrainingId = null;
+let toastTimer = null;
+let deviceHash = loadDeviceCodeHash();
+let deviceCode = loadDeviceCode();
+let syncMeta = loadSyncMeta();
+let accessCodes = [];
+let accessLoaded = false;
+let accessLoadPromise = null;
+let locked = true;
+let checkingCode = false;
+let appReady = false;
+let localSeq = 0;
+let syncTimer = null;
+let syncTimerPull = false;
+let syncRetryTimer = null;
+let syncInFlight = null;
+let syncAgain = false;
+let syncAgainPull = false;
+
+const contractsPeriod = { from: null, to: null, custom: false };
+const expandedContracts = new Set();
+
+let scheduleSettings = loadScheduleSettings();
+let scheduleDate = todayStr();
+let scheduleSettingsOpen = false;
+let eventEditId = null;
+let eventDuration = 60;
+
+/* ------------------------------ Утилиты ------------------------------ */
+
+function emptyEl(text) {
+  const d = document.createElement('div');
+  d.className = 'empty';
+  d.textContent = text;
+  return d;
+}
+
+function toast(message, isError = false) {
+  const el = $('toast');
+  el.textContent = message;
+  el.classList.toggle('error', isError);
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2800);
+}
+
+function currentData() {
+  return { payments, trainings, events, deletedPayments, deletedTrainings };
+}
+
+function persist({ sync = true } = {}) {
+  const ok = saveData(currentData());
+  if (!ok) {
+    toast('Не удалось сохранить данные на устройстве', true);
+    return false;
+  }
+  if (sync) markLocalChanged();
+  return true;
+}
+
+/** Сохранение изменений РАСПИСАНИЯ: только на устройстве, без отправки на сервер. */
+function persistSchedule() {
+  const ok = saveData(currentData());
+  if (!ok) toast('Не удалось сохранить расписание', true);
+  return ok;
+}
+
+/** Монотонная метка изменения записи для объединения версий с разных устройств. */
+function nextUpdatedAt() {
+  let max = Date.now();
+  const lists = [payments, trainings, deletedPayments, deletedTrainings];
+  for (const list of lists) {
+    for (const rec of list) {
+      if (rec && Number.isFinite(rec.updatedAt) && rec.updatedAt >= max) max = rec.updatedAt + 1;
+    }
+  }
+  return max;
+}
+
+function addTombstone(list, id, updatedAt) {
+  if (!id) return;
+  const existing = list.find((t) => t && t.id === id);
+  if (existing) {
+    if (updatedAt > existing.updatedAt) existing.updatedAt = updatedAt;
+  } else {
+    list.push({ id, updatedAt });
+  }
+}
+
+function pruneTombstones() {
+  const payIds = new Set(payments.map((p) => p.id));
+  const trainIds = new Set(trainings.map((t) => t.id));
+  deletedPayments = deletedPayments.filter((t) => t && t.id && !payIds.has(t.id));
+  deletedTrainings = deletedTrainings.filter((t) => t && t.id && !trainIds.has(t.id));
+}
+
+/** Активные записи + надгробия для отправки на сервер. */
+function syncPayload() {
+  const pays = payments.map((p) => ({ ...p }));
+  for (const t of deletedPayments) {
+    if (!payments.some((p) => p.id === t.id)) pays.push({ id: t.id, deleted: true, updatedAt: t.updatedAt });
+  }
+  const trains = trainings.map((t) => ({ ...t }));
+  for (const t of deletedTrainings) {
+    if (!trainings.some((x) => x.id === t.id)) trains.push({ id: t.id, deleted: true, updatedAt: t.updatedAt });
+  }
+  return { payments: pays, trainings: trains };
+}
+
+function hasLocalSyncData() {
+  return (
+    payments.length > 0 ||
+    trainings.length > 0 ||
+    deletedPayments.length > 0 ||
+    deletedTrainings.length > 0
+  );
+}
+
+function createCheckIcon() {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(SVG_NS, 'path');
+  path.setAttribute('d', 'M6 12.5l4 4 8-9');
+  path.setAttribute('fill', 'none');
+  path.setAttribute('stroke', 'currentColor');
+  path.setAttribute('stroke-width', '3');
+  path.setAttribute('stroke-linecap', 'round');
+  path.setAttribute('stroke-linejoin', 'round');
+  svg.append(path);
+  return svg;
+}
+
+function findPayment(id) {
+  return payments.find((p) => p.id === id) || null;
+}
+
+/* --------------------------- Поля дат (дд.мм.гггг) --------------------------- */
+
+/** Показывает дату в формате дд.мм.гггг поверх нативного поля-календаря. */
+function syncDateText(id) {
+  const input = $(id);
+  const text = document.querySelector(`[data-date-text="${id}"]`);
+  if (!input || !text) return;
+  const value = input.value;
+  if (isValidDateStr(value)) {
+    text.textContent = formatDateShort(value);
+    text.classList.remove('is-placeholder');
+  } else {
+    text.textContent = DATE_PLACEHOLDER;
+    text.classList.add('is-placeholder');
+  }
+}
+
+function setDateValue(id, value) {
+  const input = $(id);
+  if (input) input.value = value || '';
+  syncDateText(id);
+}
+
+function openDatePicker(input) {
+  try {
+    if (input && typeof input.showPicker === 'function') input.showPicker();
+  } catch {
+    /* некоторые браузеры не дают открыть календарь программно */
+  }
+}
+
+function initDateFields() {
+  for (const input of document.querySelectorAll('.date-field .date-native')) {
+    const update = () => syncDateText(input.id);
+    input.addEventListener('input', update);
+    input.addEventListener('change', update);
+    input.addEventListener('click', () => openDatePicker(input));
+    update();
+  }
+}
+
+/* ------------------------------- Тема ------------------------------- */
+
+function applyTheme(next, persistTheme = true) {
+  theme = next;
+  document.documentElement.dataset.theme = next;
+  if (persistTheme) saveTheme(next);
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', next === 'light' ? '#ffffff' : '#151c2a');
+  const sw = $('themeToggle');
+  const light = next === 'light';
+  sw.setAttribute('aria-checked', String(light));
+  sw.setAttribute('aria-label', light ? 'Переключить на тёмную тему' : 'Переключить на светлую тему');
+}
+
+/* ------------------------------ Роутинг ------------------------------ */
+
+function pageFromHash() {
+  const h = location.hash.replace(/^#\/?/, '');
+  if (h === 'totals') return 'contracts';
+  if (h === 'accounting') return 'schedule';
+  return PAGES.includes(h) ? h : null;
+}
+
+/** Подсказки-инструкции на страницах показываются только в первой сессии после входа по коду. */
+function syncPageGuides() {
+  for (const guide of document.querySelectorAll('[data-guide]')) {
+    guide.hidden = !(guideMode && guide.dataset.guide === currentPage);
+  }
+}
+
+function renderCurrentPage(options = {}) {
+  if (currentPage === 'trainings') renderTrainings();
+  else if (currentPage === 'payments') renderPayments();
+  else if (currentPage === 'schedule') renderSchedule();
+  else if (currentPage === 'contracts') renderContracts(options);
+}
+
+function route() {
+  let page = pageFromHash();
+  if (!page) {
+    page = 'trainings';
+    history.replaceState(null, '', '#trainings');
+  } else if (location.hash === '#totals') {
+    history.replaceState(null, '', '#contracts');
+  } else if (location.hash === '#accounting') {
+    history.replaceState(null, '', '#schedule');
+  }
+  currentPage = page;
+
+  for (const p of PAGES) $('page-' + p).hidden = p !== page;
+  syncPageGuides();
+  $('pageTitle').textContent = TITLES[page];
+  document.title = `${TITLES[page]} — ${APP_NAME}`;
+  for (const a of document.querySelectorAll('.nav-item')) {
+    const active = a.dataset.nav === page;
+    a.classList.toggle('active', active);
+    if (active) a.setAttribute('aria-current', 'page');
+    else a.removeAttribute('aria-current');
+  }
+
+  if (page === 'trainings') renderTrainings();
+  else if (page === 'payments') renderPayments();
+  else if (page === 'schedule') renderSchedule();
+  else if (page === 'contracts') renderContracts({ scrollToData: true });
+  window.scrollTo(0, 0);
+}
+
+/* ------------------------------ ТРЕНИРОВКИ ------------------------------ */
+
+function nextCreatedAt() {
+  let max = Date.now() - 1;
+  for (const t of trainings) {
+    if (Number.isFinite(t.createdAt) && t.createdAt > max) max = t.createdAt;
+  }
+  return max + 1;
+}
+
+/** Шкала из ячеек: заполненные — отмеченные тренировки (слева), пустые — оставшиеся. */
+function createScale(payment, marks) {
+  const block = payment.block;
+  const filled = Math.min(marks.length, block);
+  const selectedIndex = marks.findIndex((m) => m.id === selectedTrainingId);
+  const wrap = document.createElement('div');
+  wrap.className = 'scale';
+  wrap.dataset.block = String(block);
+
+  for (let i = 0; i < block; i += 1) {
+    const on = i < filled;
+    const cell = document.createElement('button');
+    cell.type = 'button';
+    cell.className = 'cell' + (on ? ' is-filled' : '') + (i === selectedIndex ? ' is-selected' : '');
+    cell.dataset.action = 'cell';
+    cell.dataset.payment = payment.id;
+    cell.dataset.idx = String(i);
+    cell.setAttribute('aria-pressed', String(on));
+    cell.setAttribute(
+      'aria-label',
+      `Тренировка ${i + 1} из ${block}: ${on ? `отмечена ${formatDateShort(marks[i].date)}` : 'не отмечена'}`,
+    );
+    if (on) cell.textContent = String(i + 1);
+    wrap.append(cell);
+  }
+  return wrap;
+}
+
+function trainingCard(info, completed) {
+  const p = info.payment;
+  const marks = info.marks;
+  const selectedIdx = marks.findIndex((m) => m.id === selectedTrainingId);
+  const shown = selectedIdx >= 0 ? marks[selectedIdx] : marks[marks.length - 1] || null;
+
+  const card = document.createElement('article');
+  card.className = `train-card${completed ? ' is-completed' : ''}`;
+  card.dataset.id = p.id;
+
+  // Верхняя строка: слева дата оплаты, справа дата отметки (и крестик «снять»).
+  const top = document.createElement('div');
+  top.className = 'train-top';
+
+  const payDate = document.createElement('span');
+  payDate.className = 'train-paydate';
+  payDate.textContent = formatDateShort(p.date);
+  payDate.title = 'Дата оплаты';
+  top.append(payDate);
+
+  const markBox = document.createElement('span');
+  markBox.className = 'train-markbox';
+  if (shown) {
+    const dateField = document.createElement('span');
+    dateField.className = 'date-field date-field-mark';
+
+    const input = document.createElement('input');
+    input.type = 'date';
+    input.className = 'date-native';
+    input.value = shown.date;
+    input.dataset.action = 'mark-date';
+    input.dataset.payment = p.id;
+    input.dataset.mark = shown.id;
+    input.setAttribute('aria-label', `Дата отметки ${formatDateShort(shown.date)} — нажмите, чтобы изменить`);
+
+    const text = document.createElement('span');
+    text.className = 'date-text';
+    text.textContent = formatDateShort(shown.date);
+    text.setAttribute('aria-hidden', 'true');
+
+    dateField.append(input, text);
+
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'mark-remove';
+    remove.dataset.action = 'unmark';
+    remove.dataset.payment = p.id;
+    remove.setAttribute('aria-label', 'Снять отметку');
+    remove.textContent = '×';
+
+    markBox.append(dateField, remove);
+  }
+  top.append(markBox);
+
+  // Имя, пометка об оплате, шкала.
+  const main = document.createElement('div');
+  main.className = 'train-main';
+
+  const nameWrap = document.createElement('div');
+  nameWrap.className = 'train-name-wrap';
+  const name = document.createElement('span');
+  name.className = 'train-name';
+  name.textContent = p.name;
+  name.title = p.name;
+  nameWrap.append(name);
+  if (!p.paid) {
+    const badge = document.createElement('span');
+    badge.className = 'badge-unpaid';
+    badge.textContent = 'не оплачено';
+    nameWrap.append(badge);
+  }
+
+  main.append(nameWrap, createScale(p, marks));
+  card.append(top, main);
+  return card;
+}
+
+function renderTrainings() {
+  const list = $('trainingsList');
+  list.replaceChildren();
+  const hint = $('trainingsHint');
+  if (hint) hint.hidden = payments.length === 0;
+
+  if (!payments.length) {
+    list.append(emptyEl('Пока нет оплат. Добавьте оплату в разделе ОПЛАТЫ — здесь появится шкала тренировок.'));
+    return;
+  }
+
+  const infos = sortPaymentsNewest(payments).map((p) => contractOf(p, trainings));
+  const active = infos.filter((c) => !c.completed);
+  const completed = infos.filter((c) => c.completed);
+
+  const frag = document.createDocumentFragment();
+  for (const info of active) frag.append(trainingCard(info, false));
+
+  if (completed.length) {
+    const title = document.createElement('div');
+    title.className = 'train-section-title';
+    title.textContent = `Завершённые · ${completed.length}`;
+    frag.append(title);
+    for (const info of completed) frag.append(trainingCard(info, true));
+  }
+  list.append(frag);
+}
+
+function removeMark(markId) {
+  const mark = trainings.find((t) => t.id === markId);
+  if (!mark) return;
+  trainings = trainings.filter((t) => t.id !== markId);
+  addTombstone(deletedTrainings, markId, nextUpdatedAt());
+  pruneTombstones();
+  if (selectedTrainingId === markId) selectedTrainingId = null;
+  persist();
+  renderTrainings();
+}
+
+function handleCellTap(paymentId, idx) {
+  const p = findPayment(paymentId);
+  if (!p) return;
+  const marks = marksOf(trainings, p.id);
+
+  // Тап по заполненной ячейке: выбрать отметку; повторный тап по выбранной — снять.
+  if (idx < marks.length) {
+    const mark = marks[idx];
+    if (selectedTrainingId === mark.id) {
+      playMarkRemove();
+      removeMark(mark.id);
+    } else {
+      playPick();
+      selectedTrainingId = mark.id;
+      renderTrainings();
+    }
+    return;
+  }
+
+  // Свободная ячейка (следующая свободная вправо): новая отметка с датой «сегодня».
+  if (idx >= marks.length && marks.length >= p.block) return;
+  playMarkAdd();
+  const createdAt = nextCreatedAt();
+  const mark = {
+    id: makeId(),
+    paymentId: p.id,
+    date: todayStr(),
+    createdAt,
+    updatedAt: nextUpdatedAt(),
+  };
+  trainings.push(mark);
+  selectedTrainingId = mark.id;
+  persist();
+  renderTrainings();
+}
+
+function handleUnmark(paymentId) {
+  const p = findPayment(paymentId);
+  if (!p) return;
+  const marks = marksOf(trainings, p.id);
+  if (!marks.length) return;
+  const selected = marks.find((m) => m.id === selectedTrainingId);
+  const shown = selected || marks[marks.length - 1];
+  removeMark(shown.id);
+}
+
+/* ------------------------------ ОПЛАТЫ ------------------------------ */
+
+function paymentRow(p) {
+  const row = document.createElement('div');
+  row.className = 'pay-row cols';
+  row.dataset.id = p.id;
+
+  // Редактирование открывается только нажатием на имя (кнопка с карандашом).
+  const name = document.createElement('button');
+  name.type = 'button';
+  name.className = 'pay-name';
+  name.dataset.action = 'edit';
+  name.setAttribute('aria-label', `${p.name} — изменить оплату`);
+  name.title = 'Изменить оплату';
+  const nameText = document.createElement('span');
+  nameText.className = 'pay-name-text';
+  nameText.textContent = p.name;
+  const pencil = document.createElementNS(SVG_NS, 'svg');
+  pencil.setAttribute('class', 'pay-edit-ico');
+  pencil.setAttribute('viewBox', '0 0 24 24');
+  pencil.setAttribute('aria-hidden', 'true');
+  const pencilPath = document.createElementNS(SVG_NS, 'path');
+  pencilPath.setAttribute('d', 'M4 20h4l10.5-10.5-4-4L4 16v4ZM14.5 5.5l4 4');
+  pencil.append(pencilPath);
+  name.append(nameText, pencil);
+
+  const amount = document.createElement('span');
+  amount.className = 'pay-amount';
+  amount.textContent = formatAmount(p.amount);
+  amount.title = formatAmount(p.amount);
+
+  const block = document.createElement('span');
+  block.className = 'pay-block';
+  block.textContent = String(p.block);
+  block.title = blockLabel(p.block);
+
+  const date = document.createElement('span');
+  date.className = 'pay-date';
+  date.textContent = formatDateShort(p.date);
+
+  const coin = document.createElement('button');
+  coin.type = 'button';
+  coin.className = 'coin';
+  coin.dataset.action = 'toggle-paid';
+  coin.setAttribute('role', 'checkbox');
+  coin.setAttribute('aria-checked', String(p.paid));
+  coin.setAttribute('aria-label', p.paid ? 'Оплачено — снять отметку' : 'Не оплачено — отметить оплаченным');
+  coin.append(createCheckIcon());
+
+  row.append(name, amount, block, date, coin);
+  return row;
+}
+
+function renderPayments() {
+  const list = $('paymentsList');
+  list.replaceChildren();
+  if (!payments.length) {
+    list.append(emptyEl('Пока нет оплат. Добавьте первую в строке сверху.'));
+    return;
+  }
+  const frag = document.createDocumentFragment();
+  for (const p of sortPaymentsNewest(payments)) frag.append(paymentRow(p));
+  list.append(frag);
+}
+
+function addPayment() {
+  const nameInput = $('addName');
+  const amountInput = $('addAmount');
+  const dateInput = $('addDate');
+
+  const name = nameInput.value.trim();
+  const amount = parseAmount(amountInput.value);
+  const date = dateInput.value;
+  const block = blockOf($('addBlock').value);
+
+  if (!name) {
+    toast('Введите имя оплаты', true);
+    nameInput.focus();
+    return;
+  }
+  if (amount === null) {
+    toast('Введите сумму больше нуля', true);
+    amountInput.focus();
+    return;
+  }
+  if (!isValidDateStr(date)) {
+    toast('Выберите дату', true);
+    dateInput.focus();
+    return;
+  }
+
+  const createdAt = Date.now();
+  payments.push({
+    id: makeId(),
+    name,
+    amount,
+    block,
+    date,
+    paid: true,
+    createdAt,
+    updatedAt: nextUpdatedAt(),
+  });
+  persist();
+  playAdd();
+  nameInput.value = '';
+  amountInput.value = '';
+  renderPayments();
+
+  const first = $('paymentsList').querySelector('.pay-row');
+  if (first && first.scrollIntoView) first.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  nameInput.focus({ preventScroll: true });
+}
+
+function togglePaid(id) {
+  const p = findPayment(id);
+  if (!p) return;
+  p.paid = !p.paid;
+  p.updatedAt = nextUpdatedAt();
+  persist();
+  renderPayments();
+  // Возвращаем фокус на монетку той же строки (для клавиатуры и скринридеров)
+  for (const row of $('paymentsList').querySelectorAll('.pay-row')) {
+    if (row.dataset.id === id) {
+      const coin = row.querySelector('.coin');
+      if (coin) coin.focus({ preventScroll: true });
+      break;
+    }
+  }
+}
+
+/* --------------------------- Редактирование --------------------------- */
+
+const dialog = $('editDialog');
+
+function amountToInput(n) {
+  return String(n).replace('.', ',');
+}
+
+function syncEditBlock() {
+  for (const btn of dialog.querySelectorAll('.seg-btn')) {
+    const active = Number(btn.dataset.block) === editBlock;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  }
+  $('editBlockHint').textContent = blockLabel(editBlock);
+}
+
+function showEditError(message) {
+  const err = $('editError');
+  err.textContent = message;
+  err.hidden = !message;
+}
+
+function closeEdit() {
+  if (dialog.open) dialog.close();
+  document.body.classList.remove('modal-open');
+}
+
+function openEdit(p) {
+  editId = p.id;
+  editBlock = p.block;
+  $('editName').value = p.name;
+  $('editAmount').value = amountToInput(p.amount);
+  setDateValue('editDate', p.date);
+  syncEditBlock();
+  showEditError('');
+  document.body.classList.add('modal-open');
+  if (!dialog.open) dialog.showModal();
+}
+
+$('editForm').addEventListener('submit', (event) => {
+  event.preventDefault();
+  const p = findPayment(editId);
+  if (!p) {
+    closeEdit();
+    return;
+  }
+  const name = $('editName').value.trim();
+  const amount = parseAmount($('editAmount').value);
+  const date = $('editDate').value;
+  const block = blockOf(editBlock);
+
+  if (!name) {
+    showEditError('Введите имя оплаты');
+    $('editName').focus();
+    return;
+  }
+  if (amount === null) {
+    showEditError('Введите сумму больше нуля');
+    $('editAmount').focus();
+    return;
+  }
+  if (!isValidDateStr(date)) {
+    showEditError('Выберите дату');
+    return;
+  }
+  const marked = trainings.filter((t) => t.paymentId === p.id).length;
+  if (block < marked) {
+    showEditError(
+      `Уже отмечено тренировок: ${marked}. Блок не может быть меньше — сначала снимите лишние отметки в ТРЕНИРОВКАХ.`,
+    );
+    return;
+  }
+
+  p.name = name;
+  p.amount = amount;
+  p.block = block;
+  p.date = date;
+  p.updatedAt = nextUpdatedAt();
+  persist();
+  closeEdit();
+  renderPayments();
+});
+
+$('editDelete').addEventListener('click', () => {
+  const p = findPayment(editId);
+  if (!p) return;
+  const count = trainings.filter((t) => t.paymentId === p.id).length;
+  const question =
+    count > 0
+      ? `Удалить оплату «${p.name}» и отметки тренировок (${count})?`
+      : `Удалить оплату «${p.name}»?`;
+  if (!confirm(question)) return;
+  const ts = nextUpdatedAt();
+  addTombstone(deletedPayments, p.id, ts);
+  for (const t of trainings.filter((x) => x.paymentId === p.id)) {
+    addTombstone(deletedTrainings, t.id, ts);
+  }
+  payments = payments.filter((x) => x.id !== p.id);
+  trainings = trainings.filter((t) => t.paymentId !== p.id);
+  pruneTombstones();
+  expandedContracts.delete(p.id);
+  persist();
+  closeEdit();
+  renderPayments();
+  toast('Оплата удалена');
+});
+
+$('editCancel').addEventListener('click', closeEdit);
+
+for (const btn of dialog.querySelectorAll('.seg-btn')) {
+  btn.addEventListener('click', () => {
+    editBlock = blockOf(btn.dataset.block);
+    syncEditBlock();
+  });
+}
+
+dialog.addEventListener('click', (event) => {
+  if (event.target === dialog) closeEdit();
+});
+
+// Закрытие по Esc и любое другое закрытие диалога
+dialog.addEventListener('close', () => {
+  editId = null;
+  document.body.classList.remove('modal-open');
+});
+
+/* --------------------------- Резервная копия --------------------------- */
+
+$('exportBtn').addEventListener('click', () => {
+  try {
+    const blob = new Blob([makeBackup(payments, trainings, events, new Date())], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `gympay-backup-${todayStr()}.json`;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    toast(`Экспортировано: оплат ${payments.length}, отметок ${trainings.length}, событий ${events.length}`);
+  } catch {
+    toast('Не удалось сохранить файл', true);
+  }
+});
+
+$('importBtn').addEventListener('click', () => $('importFile').click());
+
+$('importFile').addEventListener('change', async () => {
+  const input = $('importFile');
+  const file = input.files && input.files[0];
+  input.value = '';
+  if (!file) return;
+  try {
+    const text = await file.text();
+    const imported = parseBackup(text);
+    const ok = confirm(
+      `Заменить текущие данные (оплат: ${payments.length}, отметок: ${trainings.length}, событий: ${events.length}) данными из файла (оплат: ${imported.payments.length}, отметок: ${imported.trainings.length}, событий: ${imported.events.length})?`,
+    );
+    if (!ok) return;
+    const ts = nextUpdatedAt();
+    const oldPayIds = payments.map((p) => p.id);
+    const oldTrainIds = trainings.map((t) => t.id);
+
+    const seen = new Set();
+    const base = ts;
+    const newPayments = imported.payments.map((raw, i) => {
+      const p = { ...raw };
+      if (!p.id || seen.has(p.id)) p.id = makeId();
+      seen.add(p.id);
+      if (!p.createdAt) p.createdAt = base + i;
+      // Импорт заменяет данные: помечаем записи самыми свежими, чтобы они победили в объединении.
+      p.updatedAt = base + i + 1;
+      return p;
+    });
+    const payIds = new Set(newPayments.map((p) => p.id));
+    const seenMarks = new Set();
+    const newTrainings = imported.trainings
+      .filter((t) => payIds.has(t.paymentId))
+      .map((raw, i) => {
+        const t = { ...raw };
+        if (!t.id || seenMarks.has(t.id)) t.id = makeId();
+        seenMarks.add(t.id);
+        if (!t.createdAt) t.createdAt = base + i + 1;
+        t.updatedAt = base + newPayments.length + i + 1;
+        return t;
+      });
+    const newTrainIds = new Set(newTrainings.map((t) => t.id));
+
+    // Удалённые импортом прежние записи получают надгробия, чтобы удаление дошло до сервера.
+    for (const id of oldPayIds) if (!payIds.has(id)) addTombstone(deletedPayments, id, base);
+    for (const id of oldTrainIds) if (!newTrainIds.has(id)) addTombstone(deletedTrainings, id, base);
+
+    payments = newPayments;
+    trainings = newTrainings;
+    pruneTombstones();
+
+    const seenEvents = new Set();
+    events = (imported.events || [])
+      .filter((e) => e && typeof e === 'object' && e.deleted !== true)
+      .map((raw, i) => {
+        const ev = { ...raw };
+        if (!ev.id || seenEvents.has(ev.id)) ev.id = makeId();
+        seenEvents.add(ev.id);
+        if (!ev.createdAt) ev.createdAt = base + i;
+        if (!ev.updatedAt) ev.updatedAt = ev.createdAt;
+        return ev;
+      });
+
+    selectedTrainingId = null;
+    expandedContracts.clear();
+    persist();
+    renderCurrentPage({ scrollToData: false });
+    toast(
+      `Импортировано: оплат ${payments.length}, отметок ${trainings.length}, событий ${events.length}`,
+    );
+  } catch (err) {
+    toast(err && err.message ? err.message : 'Не удалось прочитать файл', true);
+  }
+});
+
+/* ------------------------------ РАСПИСАНИЕ ------------------------------ */
+
+const WEEKDAY_MON = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'];
+const SLOT_ROW_H = 44;
+
+function hourLabel(h) {
+  return minutesToTime(h * 60);
+}
+
+function initScheduleControls() {
+  const fromSel = $('scheduleFrom');
+  const toSel = $('scheduleTo');
+  if (fromSel && !fromSel.options.length) {
+    for (let h = 0; h <= 23; h += 1) {
+      const opt = document.createElement('option');
+      opt.value = String(h);
+      opt.textContent = hourLabel(h);
+      fromSel.append(opt);
+    }
+  }
+  if (toSel && !toSel.options.length) {
+    for (let h = 1; h <= 24; h += 1) {
+      const opt = document.createElement('option');
+      opt.value = String(h);
+      opt.textContent = hourLabel(h);
+      toSel.append(opt);
+    }
+  }
+  const startSel = $('eventStart');
+  if (startSel && !startSel.options.length) {
+    for (let m = 0; m < 1440; m += SLOT_MINUTES) {
+      const opt = document.createElement('option');
+      opt.value = String(m);
+      opt.textContent = minutesToTime(m);
+      startSel.append(opt);
+    }
+  }
+}
+
+function syncScheduleControls() {
+  const fromSel = $('scheduleFrom');
+  const toSel = $('scheduleTo');
+  if (fromSel) fromSel.value = String(scheduleSettings.from);
+  if (toSel) toSel.value = String(scheduleSettings.to);
+  for (const btn of document.querySelectorAll('#scheduleViewSeg .seg-btn')) {
+    const active = btn.dataset.view === scheduleSettings.view;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  }
+  const box = $('scheduleSettings');
+  if (box) box.hidden = !scheduleSettingsOpen;
+  const toggle = $('scheduleSettingsToggle');
+  if (toggle) toggle.setAttribute('aria-expanded', String(scheduleSettingsOpen));
+}
+
+function eventTimeLabel(ev) {
+  const endTotal = ev.start + ev.duration;
+  const end = endTotal % 1440;
+  return `${minutesToTime(ev.start)}–${minutesToTime(end)}${endTotal >= 1440 ? ' (+1 дн.)' : ''}`;
+}
+
+function shiftSchedulePeriod(dir) {
+  if (scheduleSettings.view === 'day') scheduleDate = addDaysStr(scheduleDate, dir);
+  else if (scheduleSettings.view === 'week') scheduleDate = addDaysStr(scheduleDate, dir * 7);
+  else scheduleDate = addMonthsStr(scheduleDate, dir);
+  renderSchedule();
+  playSwipe();
+}
+
+function buildDayView() {
+  const fromMin = scheduleSettings.from * 60;
+  const toMin = scheduleSettings.to * 60;
+  const segments = eventSegmentsOnDay(events, scheduleDate);
+  const visible = [];
+  const outside = [];
+  for (const seg of segments) {
+    const vs = Math.max(seg.startMin, fromMin);
+    const ve = Math.min(seg.endMin, toMin);
+    if (ve > vs) visible.push({ ...seg, vs, ve });
+    else outside.push(seg);
+  }
+
+  const wrap = document.createElement('div');
+  wrap.className = 'schedule-day';
+
+  if (outside.length) {
+    const strip = document.createElement('div');
+    strip.className = 'day-outside';
+    const label = document.createElement('span');
+    label.className = 'day-outside-label';
+    label.textContent = 'Вне сетки:';
+    strip.append(label);
+    for (const seg of outside) {
+      const ev = seg.event;
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'day-outside-chip';
+      chip.dataset.action = 'event';
+      chip.dataset.id = ev.id;
+      chip.textContent = `${eventTimeLabel(ev)} · ${ev.title}`;
+      strip.append(chip);
+    }
+    wrap.append(strip);
+  }
+
+  const grid = document.createElement('div');
+  grid.className = 'day-grid';
+  const rows = document.createElement('div');
+  rows.className = 'day-rows';
+  rows.style.height = `${((toMin - fromMin) / SLOT_MINUTES) * SLOT_ROW_H}px`;
+
+  const count = Math.floor((toMin - fromMin) / SLOT_MINUTES);
+  for (let i = 0; i < count; i += 1) {
+    const slotStart = fromMin + i * SLOT_MINUTES;
+    const row = document.createElement('div');
+    row.className = 'day-row';
+
+    const time = document.createElement('span');
+    time.className = 'day-time';
+    time.textContent = minutesToTime(slotStart);
+
+    const occupied = visible.some((s) => slotStart >= s.startMin && slotStart < s.endMin);
+    let slot;
+    if (occupied) {
+      slot = document.createElement('div');
+      slot.className = 'day-slot is-occupied';
+    } else {
+      slot = document.createElement('button');
+      slot.type = 'button';
+      slot.className = 'day-slot is-free';
+      slot.dataset.action = 'slot';
+      slot.dataset.date = scheduleDate;
+      slot.dataset.start = String(slotStart);
+      slot.setAttribute(
+        'aria-label',
+        `${formatDayHeader(scheduleDate)}, ${minutesToTime(slotStart)} — добавить событие`,
+      );
+    }
+    row.append(time, slot);
+    rows.append(row);
+  }
+
+  const overlay = document.createElement('div');
+  overlay.className = 'day-events';
+  for (const seg of visible) {
+    const ev = seg.event;
+    const block = document.createElement('button');
+    block.type = 'button';
+    block.className = 'schedule-event';
+    block.dataset.action = 'event';
+    block.dataset.id = ev.id;
+    const top = ((seg.vs - fromMin) / SLOT_MINUTES) * SLOT_ROW_H;
+    const height = ((seg.ve - seg.vs) / SLOT_MINUTES) * SLOT_ROW_H;
+    block.style.top = `${top + 2}px`;
+    block.style.height = `${Math.max(26, height - 4)}px`;
+
+    const title = document.createElement('span');
+    title.className = 'schedule-event-title';
+    title.textContent = ev.title;
+    const timeLabel = document.createElement('span');
+    timeLabel.className = 'schedule-event-time';
+    timeLabel.textContent = eventTimeLabel(ev);
+    block.append(title, timeLabel);
+    block.setAttribute('aria-label', `${ev.title}, ${eventTimeLabel(ev)}. Изменить событие`);
+    overlay.append(block);
+  }
+
+  grid.append(rows, overlay);
+  wrap.append(grid);
+  return wrap;
+}
+
+function buildWeekView() {
+  const start = startOfWeekStr(scheduleDate);
+  const wrap = document.createElement('div');
+  wrap.className = 'week-view';
+  const today = todayStr();
+
+  for (let i = 0; i < 7; i += 1) {
+    const date = addDaysStr(start, i);
+    const card = document.createElement('section');
+    card.className = `week-day${date === today ? ' is-today' : ''}`;
+
+    const head = document.createElement('button');
+    head.type = 'button';
+    head.className = 'week-day-head';
+    head.dataset.action = 'week-day';
+    head.dataset.date = date;
+    head.setAttribute('aria-label', `${formatDayHeader(date)} — открыть день`);
+    const weekday = document.createElement('span');
+    weekday.className = 'week-day-name';
+    weekday.textContent = WEEKDAYS_SHORT[weekdayOfDate(date)];
+    const dateLabel = document.createElement('span');
+    dateLabel.className = 'week-day-date';
+    dateLabel.textContent = formatDateShort(date);
+    head.append(weekday, dateLabel);
+
+    const list = document.createElement('div');
+    list.className = 'week-events';
+    const segs = eventSegmentsOnDay(events, date);
+    if (!segs.length) {
+      const none = document.createElement('span');
+      none.className = 'week-empty';
+      none.textContent = 'нет событий';
+      list.append(none);
+    } else {
+      for (const seg of segs) {
+        const ev = seg.event;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'week-event';
+        btn.dataset.action = 'event';
+        btn.dataset.id = ev.id;
+        const timeLabel = document.createElement('span');
+        timeLabel.className = 'week-event-time';
+        timeLabel.textContent = eventTimeLabel(ev);
+        const title = document.createElement('span');
+        title.className = 'week-event-title';
+        title.textContent = ev.title;
+        btn.append(timeLabel, title);
+        list.append(btn);
+      }
+    }
+    card.append(head, list);
+    wrap.append(card);
+  }
+  return wrap;
+}
+
+function buildMonthView() {
+  const p = parseDateStr(scheduleDate);
+  if (!p) return document.createDocumentFragment();
+  const monthKey = monthKeyOfDate(scheduleDate);
+  const firstDate = `${monthKey}-01`;
+  const offset = (weekdayOfDate(firstDate) + 6) % 7;
+  const totalDays = daysInMonth(p.y, p.m);
+  const cells = Math.ceil((offset + totalDays) / 7) * 7;
+  const gridStart = addDaysStr(firstDate, -offset);
+  const today = todayStr();
+
+  const wrap = document.createElement('div');
+  wrap.className = 'month-view';
+
+  const weekdays = document.createElement('div');
+  weekdays.className = 'month-weekdays';
+  for (const wd of WEEKDAY_MON) {
+    const span = document.createElement('span');
+    span.textContent = wd;
+    weekdays.append(span);
+  }
+  wrap.append(weekdays);
+
+  const grid = document.createElement('div');
+  grid.className = 'month-grid';
+  for (let i = 0; i < cells; i += 1) {
+    const date = addDaysStr(gridStart, i);
+    const d = parseDateStr(date);
+    const inMonth = monthKeyOfDate(date) === monthKey;
+    const cell = document.createElement('button');
+    cell.type = 'button';
+    cell.className = `month-cell${inMonth ? '' : ' is-other'}${date === today ? ' is-today' : ''}`;
+    cell.dataset.action = 'month-day';
+    cell.dataset.date = date;
+    cell.setAttribute('aria-label', `${formatDayHeader(date)} — открыть день`);
+
+    const num = document.createElement('span');
+    num.className = 'month-daynum';
+    num.textContent = d ? String(d.d) : '—';
+    cell.append(num);
+
+    for (const seg of eventSegmentsOnDay(events, date)) {
+      const ev = seg.event;
+      const chip = document.createElement('span');
+      chip.className = 'month-event';
+      const time = document.createElement('span');
+      time.className = 'month-event-time';
+      time.textContent = seg.continuesFromPrev ? '→' : minutesToTime(seg.startMin);
+      const title = document.createElement('span');
+      title.className = 'month-event-title';
+      title.textContent = ev.title;
+      chip.append(time, title);
+      cell.append(chip);
+    }
+    grid.append(cell);
+  }
+  wrap.append(grid);
+  return wrap;
+}
+
+function renderSchedule() {
+  initScheduleControls();
+  syncScheduleControls();
+  const titleEl = $('scheduleTitle');
+  const body = $('scheduleBody');
+  if (!titleEl || !body) return;
+  body.replaceChildren();
+  if (scheduleSettings.view === 'day') {
+    titleEl.textContent = formatDayHeader(scheduleDate);
+    body.append(buildDayView());
+  } else if (scheduleSettings.view === 'week') {
+    titleEl.textContent = formatWeekRange(startOfWeekStr(scheduleDate));
+    body.append(buildWeekView());
+  } else {
+    titleEl.textContent = formatMonthHeader(scheduleDate);
+    body.append(buildMonthView());
+  }
+}
+
+/* ------------------------- Диалог события ------------------------- */
+
+const eventDialog = $('eventDialog');
+
+function syncEventDuration() {
+  for (const btn of eventDialog.querySelectorAll('#eventDurationSeg .seg-btn')) {
+    const active = Number(btn.dataset.duration) === eventDuration;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  }
+}
+
+function showEventError(message) {
+  const err = $('eventError');
+  err.textContent = message;
+  err.hidden = !message;
+}
+
+function openNewEvent(date, startMin) {
+  eventEditId = null;
+  eventDuration = 60;
+  $('eventDialogTitle').textContent = 'Новое событие';
+  $('eventTitleInput').value = '';
+  setDateValue('eventDate', date);
+  const startSel = $('eventStart');
+  startSel.value = String(startMin);
+  syncEventDuration();
+  showEventError('');
+  $('eventDelete').hidden = true;
+  document.body.classList.add('modal-open');
+  if (!eventDialog.open) eventDialog.showModal();
+  setTimeout(() => {
+    if (eventDialog.open) $('eventTitleInput').focus();
+  }, 40);
+}
+
+function openExistingEvent(id) {
+  const ev = events.find((e) => e.id === id);
+  if (!ev) return;
+  eventEditId = ev.id;
+  eventDuration = ev.duration;
+  $('eventDialogTitle').textContent = 'Событие';
+  $('eventTitleInput').value = ev.title;
+  setDateValue('eventDate', ev.date);
+  $('eventStart').value = String(ev.start);
+  syncEventDuration();
+  showEventError('');
+  $('eventDelete').hidden = false;
+  document.body.classList.add('modal-open');
+  if (!eventDialog.open) eventDialog.showModal();
+}
+
+function closeEventDialog() {
+  if (eventDialog.open) eventDialog.close();
+  document.body.classList.remove('modal-open');
+}
+
+$('eventForm').addEventListener('submit', (event) => {
+  event.preventDefault();
+  const title = $('eventTitleInput').value.trim().slice(0, 80);
+  const date = $('eventDate').value;
+  const start = Number($('eventStart').value);
+
+  if (!title) {
+    showEventError('Введите короткую фразу события');
+    $('eventTitleInput').focus();
+    return;
+  }
+  if (!isValidDateStr(date)) {
+    showEventError('Выберите дату');
+    return;
+  }
+  if (!Number.isInteger(start) || start < 0 || start >= 1440 || start % SLOT_MINUTES !== 0) {
+    showEventError('Выберите время начала');
+    return;
+  }
+  if (!EVENT_DURATIONS.includes(eventDuration)) {
+    showEventError('Выберите длительность');
+    return;
+  }
+  if (!isRangeFree(events, date, start, eventDuration, eventEditId)) {
+    showEventError('Это время уже занято другим событием');
+    return;
+  }
+
+  const now = Date.now();
+  if (eventEditId) {
+    const ev = events.find((e) => e.id === eventEditId);
+    if (!ev) {
+      closeEventDialog();
+      return;
+    }
+    ev.title = title;
+    ev.date = date;
+    ev.start = start;
+    ev.duration = eventDuration;
+    ev.updatedAt = now;
+  } else {
+    events.push({
+      id: makeId(),
+      title,
+      date,
+      start,
+      duration: eventDuration,
+      createdAt: now,
+      updatedAt: now,
+    });
+  }
+  scheduleDate = date;
+  persistSchedule();
+  closeEventDialog();
+  playEventSaved();
+  renderSchedule();
+});
+
+$('eventDelete').addEventListener('click', () => {
+  const ev = events.find((e) => e.id === eventEditId);
+  if (!ev) return;
+  if (!confirm(`Удалить событие «${ev.title}»?`)) return;
+  events = events.filter((e) => e.id !== ev.id);
+  persistSchedule();
+  closeEventDialog();
+  playEventDeleted();
+  renderSchedule();
+});
+
+$('eventCancel').addEventListener('click', closeEventDialog);
+
+for (const btn of eventDialog.querySelectorAll('#eventDurationSeg .seg-btn')) {
+  btn.addEventListener('click', () => {
+    eventDuration = Number(btn.dataset.duration);
+    syncEventDuration();
+  });
+}
+
+eventDialog.addEventListener('click', (event) => {
+  if (event.target === eventDialog) closeEventDialog();
+});
+
+eventDialog.addEventListener('close', () => {
+  eventEditId = null;
+  document.body.classList.remove('modal-open');
+});
+
+/* ------------------------- События РАСПИСАНИЯ ------------------------- */
+
+$('schedulePrev').addEventListener('click', () => shiftSchedulePeriod(-1));
+$('scheduleNext').addEventListener('click', () => shiftSchedulePeriod(1));
+
+$('scheduleToday').addEventListener('click', () => {
+  scheduleDate = todayStr();
+  renderSchedule();
+});
+
+$('scheduleViewSeg').addEventListener('click', (event) => {
+  const btn = event.target.closest('button[data-view]');
+  if (!btn) return;
+  const view = btn.dataset.view;
+  if (!SCHEDULE_VIEWS.includes(view) || view === scheduleSettings.view) return;
+  scheduleSettings = normalizeScheduleSettings({ ...scheduleSettings, view });
+  saveScheduleSettings(scheduleSettings);
+  renderSchedule();
+});
+
+$('scheduleSettingsToggle').addEventListener('click', () => {
+  scheduleSettingsOpen = !scheduleSettingsOpen;
+  syncScheduleControls();
+});
+
+$('scheduleFrom').addEventListener('change', () => {
+  scheduleSettings = normalizeScheduleSettings({
+    ...scheduleSettings,
+    from: Number($('scheduleFrom').value),
+  });
+  saveScheduleSettings(scheduleSettings);
+  renderSchedule();
+});
+
+$('scheduleTo').addEventListener('change', () => {
+  scheduleSettings = normalizeScheduleSettings({
+    ...scheduleSettings,
+    to: Number($('scheduleTo').value),
+  });
+  saveScheduleSettings(scheduleSettings);
+  renderSchedule();
+});
+
+let scheduleSwipeJustHandled = false;
+
+$('scheduleBody').addEventListener('click', (event) => {
+  if (scheduleSwipeJustHandled) {
+    scheduleSwipeJustHandled = false;
+    return;
+  }
+  const slot = event.target.closest('[data-action="slot"]');
+  if (slot) {
+    playSlot();
+    openNewEvent(slot.dataset.date, Number(slot.dataset.start));
+    return;
+  }
+  const evBtn = event.target.closest('[data-action="event"]');
+  if (evBtn) {
+    openExistingEvent(evBtn.dataset.id);
+    return;
+  }
+  const dayBtn = event.target.closest('[data-action="week-day"], [data-action="month-day"]');
+  if (dayBtn) {
+    scheduleDate = dayBtn.dataset.date;
+    scheduleSettings = normalizeScheduleSettings({ ...scheduleSettings, view: 'day' });
+    saveScheduleSettings(scheduleSettings);
+    playSwipe();
+    renderSchedule();
+  }
+});
+
+let scheduleSwipeStart = null;
+
+$('scheduleBody').addEventListener('pointerdown', (event) => {
+  if (event.pointerType === 'mouse' && event.button !== 0) return;
+  scheduleSwipeStart = { x: event.clientX, y: event.clientY, id: event.pointerId };
+});
+
+$('scheduleBody').addEventListener('pointerup', (event) => {
+  if (!scheduleSwipeStart || event.pointerId !== scheduleSwipeStart.id) return;
+  const dx = event.clientX - scheduleSwipeStart.x;
+  const dy = event.clientY - scheduleSwipeStart.y;
+  scheduleSwipeStart = null;
+  if (Math.abs(dx) < 40 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
+  scheduleSwipeJustHandled = true;
+  setTimeout(() => {
+    scheduleSwipeJustHandled = false;
+  }, 80);
+  shiftSchedulePeriod(dx < 0 ? 1 : -1);
+});
+
+$('scheduleBody').addEventListener('pointercancel', () => {
+  scheduleSwipeStart = null;
+});
+
+/* ----------------------- КОНТРАКТЫ (диаграммы + список) ----------------------- */
+
+function ensureContractsRange() {
+  if (contractsPeriod.custom && contractsPeriod.from && contractsPeriod.to) return;
+  const today = todayStr();
+  const range = monthlyRange(payments, today, trainings);
+  if (range) {
+    contractsPeriod.from = range.from;
+    contractsPeriod.to = range.to;
+  } else {
+    const key = monthKeyOfDate(today);
+    contractsPeriod.from = key;
+    contractsPeriod.to = key;
+  }
+}
+
+function renderContracts({ scrollToData = false } = {}) {
+  ensureContractsRange();
+  $('contractFrom').value = contractsPeriod.from;
+  $('contractTo').value = contractsPeriod.to;
+  renderContractsSummary();
+  renderMoneySection(scrollToData);
+  renderTrainingChartSection(scrollToData);
+  renderContractsList();
+}
+
+function renderContractsSummary() {
+  const data = computeContractSummary(payments, contractsPeriod.from, contractsPeriod.to);
+  $('contractPaidTotal').textContent = formatAmount(data.paidTotal);
+  $('contractUnpaidTotal').textContent = formatAmount(data.unpaidTotal);
+
+  const blocksEl = $('contractBlocks');
+  blocksEl.replaceChildren();
+  if (!data.blocks.length) {
+    const none = document.createElement('div');
+    none.className = 'summary-empty';
+    none.textContent = 'Оплаченных блоков за период нет';
+    blocksEl.append(none);
+  } else {
+    for (const b of data.blocks) {
+      const row = document.createElement('div');
+      row.className = 'summary-row';
+      const label = document.createElement('span');
+      label.className = 'summary-row-label';
+      label.textContent = blockLabel(b.block);
+      const value = document.createElement('span');
+      value.className = 'summary-row-value';
+      value.textContent = formatAmount(b.amount);
+      row.append(label, value);
+      blocksEl.append(row);
+    }
+  }
+
+  const namesEl = $('contractNames');
+  namesEl.replaceChildren();
+  if (!data.names.length) {
+    const none = document.createElement('div');
+    none.className = 'summary-empty';
+    none.textContent = 'Записей за период нет';
+    namesEl.append(none);
+    return;
+  }
+  for (const n of data.names) {
+    const row = document.createElement('div');
+    row.className = 'summary-row summary-row-name';
+
+    const label = document.createElement('span');
+    label.className = 'summary-row-label summary-name';
+    label.textContent = n.name;
+    label.title = n.name;
+
+    const sums = document.createElement('span');
+    sums.className = 'summary-name-sums';
+
+    const paid = document.createElement('span');
+    paid.className = `summary-row-value${n.paidCents === 0 ? ' is-zero' : ''}`;
+    paid.textContent = formatAmount(n.paid);
+    sums.append(paid);
+
+    if (n.unpaidCents > 0) {
+      const unpaid = document.createElement('span');
+      unpaid.className = 'summary-unpaid-line';
+      unpaid.textContent = `не оплачено: ${formatAmount(n.unpaid)}`;
+      sums.append(unpaid);
+    }
+
+    row.append(label, sums);
+    namesEl.append(row);
+  }
+}
+
+function renderMoneySection(scrollToData) {
+  const chartEl = $('moneyChart');
+  const detail = $('moneyDetail');
+  detail.replaceChildren();
+  detail.classList.remove('has-value');
+
+  const data = computeMoneyRange(payments, contractsPeriod.from, contractsPeriod.to);
+  if (!data.hasData) {
+    clearChart(chartEl);
+    let msg = 'За выбранный период записей нет';
+    if (!payments.length) msg = 'Пока нет данных для диаграмм';
+    chartEl.append(emptyEl(msg));
+    return;
+  }
+
+  detail.textContent = HINT_MONEY;
+  renderMoneyChart(chartEl, {
+    months: data.months,
+    scrollToData,
+    ariaLabel: 'Деньги: оплаченные и неоплаченные записи по месяцам',
+    onSelect: (_i, m) => {
+      detail.replaceChildren();
+      const paid = document.createElement('span');
+      paid.textContent = `${monthTitle(m.key)} · оплачено: ${formatAmount(m.paid)}`;
+      detail.append(paid);
+      if (m.unpaid > 0) {
+        const unpaid = document.createElement('span');
+        unpaid.className = 'detail-unpaid';
+        unpaid.textContent = ` · не оплачено: ${formatAmount(m.unpaid)}`;
+        detail.append(unpaid);
+      }
+      detail.classList.add('has-value');
+    },
+  });
+}
+
+function renderTrainingChartSection(scrollToData) {
+  const chartEl = $('trainingChart');
+  const detail = $('trainingDetail');
+  detail.replaceChildren();
+  detail.classList.remove('has-value');
+
+  const data = computeTrainingsByDates(trainings, payments, contractsPeriod.from, contractsPeriod.to);
+  if (!data.hasData) {
+    clearChart(chartEl);
+    let msg = 'За выбранный период отмеченных тренировок нет';
+    if (!trainings.length) msg = 'Пока нет отмеченных тренировок';
+    chartEl.append(emptyEl(msg));
+    return;
+  }
+
+  detail.textContent = HINT_TRAININGS;
+  renderTrainingsChart(chartEl, {
+    dates: data.dates,
+    scrollToData,
+    ariaLabel: 'Тренировки: количество отмеченных тренировок по датам',
+    onSelect: (_i, d) => {
+      detail.textContent = `${formatDateShort(d.date)} · ${d.count} ${blockWord(d.count)} · ${d.names.join(', ')}`;
+      detail.classList.add('has-value');
+    },
+  });
+}
+
+function contractPaymentRow(info, open) {
+  const p = info.payment;
+
+  const item = document.createElement('div');
+  item.className = `contract-payment${open ? ' is-open' : ''}`;
+  item.dataset.id = p.id;
+
+  const head = document.createElement('button');
+  head.type = 'button';
+  head.className = 'contract-payment-head';
+  head.dataset.action = 'toggle-contract';
+  head.dataset.id = p.id;
+  head.setAttribute('aria-expanded', String(open));
+
+  const line = document.createElement('span');
+  line.className = `contract-payment-line${p.paid ? '' : ' is-unpaid'}`;
+  line.textContent = `${p.paid ? 'оплачено' : 'не оплачено'} ${formatDateShort(p.date)} — ${blockLabel(p.block)}`;
+
+  const chevron = document.createElementNS(SVG_NS, 'svg');
+  chevron.setAttribute('class', 'contract-chevron');
+  chevron.setAttribute('viewBox', '0 0 24 24');
+  chevron.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(SVG_NS, 'path');
+  path.setAttribute('d', 'M6 9l6 6 6-6');
+  chevron.append(path);
+
+  head.append(line, chevron);
+  item.append(head);
+
+  if (open) {
+    const body = document.createElement('div');
+    body.className = 'contract-payment-body';
+    if (info.marks.length) {
+      const ol = document.createElement('ol');
+      ol.className = 'contract-dates';
+      for (const m of info.marks) {
+        const li = document.createElement('li');
+        li.textContent = formatDateShort(m.date);
+        ol.append(li);
+      }
+      body.append(ol);
+    } else {
+      const none = document.createElement('div');
+      none.className = 'contract-empty';
+      none.textContent = 'тренировок пока нет';
+      body.append(none);
+    }
+    item.append(body);
+  }
+  return item;
+}
+
+function renderContractsList() {
+  const list = $('contractsList');
+  list.replaceChildren();
+  if (!payments.length) {
+    list.append(emptyEl('Пока нет контрактов. Добавьте оплату в разделе ОПЛАТЫ.'));
+    return;
+  }
+  const frag = document.createDocumentFragment();
+  for (const group of contractGroups(payments, trainings)) {
+    const section = document.createElement('section');
+    section.className = 'contract-group';
+    section.dataset.key = group.key;
+
+    const name = document.createElement('h3');
+    name.className = 'contract-person';
+    name.textContent = group.name;
+    name.title = group.name;
+    section.append(name);
+
+    const box = document.createElement('div');
+    box.className = 'contract-payments';
+    for (const info of group.items) box.append(contractPaymentRow(info, expandedContracts.has(info.payment.id)));
+    section.append(box);
+    frag.append(section);
+  }
+  list.append(frag);
+}
+
+$('contractsList').addEventListener('click', (event) => {
+  const head = event.target.closest('[data-action="toggle-contract"]');
+  if (!head) return;
+  const id = head.dataset.id;
+  if (expandedContracts.has(id)) expandedContracts.delete(id);
+  else expandedContracts.add(id);
+  renderContractsList();
+  const row = $('contractsList').querySelector(`.contract-payment[data-id="${id}"] .contract-payment-head`);
+  if (row) row.focus({ preventScroll: true });
+});
+
+$('contractFrom').addEventListener('change', () => {
+  const v = $('contractFrom').value;
+  if (!isValidMonthKey(v)) {
+    $('contractFrom').value = contractsPeriod.from;
+    return;
+  }
+  contractsPeriod.from = v;
+  contractsPeriod.custom = true;
+  if (contractsPeriod.to < contractsPeriod.from) {
+    contractsPeriod.to = contractsPeriod.from;
+    $('contractTo').value = contractsPeriod.to;
+  }
+  renderContracts({ scrollToData: true });
+});
+
+$('contractTo').addEventListener('change', () => {
+  const v = $('contractTo').value;
+  if (!isValidMonthKey(v)) {
+    $('contractTo').value = contractsPeriod.to;
+    return;
+  }
+  contractsPeriod.to = v;
+  contractsPeriod.custom = true;
+  if (contractsPeriod.from > contractsPeriod.to) {
+    contractsPeriod.from = contractsPeriod.to;
+    $('contractFrom').value = contractsPeriod.from;
+  }
+  renderContracts({ scrollToData: true });
+});
+
+let resizeTimer = null;
+window.addEventListener('resize', () => {
+  if (currentPage !== 'contracts') return;
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => renderContracts({ scrollToData: false }), 150);
+});
+
+/* ------------------------------ Доступ ------------------------------ */
+
+const ACCESS_URL = './access.json';
+
+async function fetchAccessList() {
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 6000) : null;
+  try {
+    const res = await fetch(`${ACCESS_URL}?t=${Date.now()}`, {
+      cache: 'no-store',
+      signal: controller ? controller.signal : undefined,
+    });
+    if (!res || !res.ok) return null;
+    return parseAccessList(await res.text());
+  } catch {
+    return null;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function loadAccessList() {
+  const remote = await fetchAccessList();
+  if (remote) {
+    accessCodes = remote.codes;
+    saveAccessCache(remote);
+    accessLoaded = true;
+    return true;
+  }
+  const cached = parseAccessList(loadAccessCache());
+  if (cached) {
+    accessCodes = cached.codes;
+    accessLoaded = true;
+    return true;
+  }
+  accessCodes = [];
+  accessLoaded = false;
+  return false;
+}
+
+function ensureAccessList() {
+  if (accessLoaded) return Promise.resolve(true);
+  if (!accessLoadPromise) {
+    accessLoadPromise = loadAccessList().then(
+      (ok) => {
+        accessLoadPromise = null;
+        return ok;
+      },
+      () => {
+        accessLoadPromise = null;
+        return false;
+      },
+    );
+  }
+  return accessLoadPromise;
+}
+
+function showLockError(message) {
+  const err = $('lockError');
+  err.textContent = message;
+  err.hidden = !message;
+}
+
+function setAppInert(value) {
+  for (const el of document.querySelectorAll('.appbar, #main, .bottom-nav')) {
+    if (value) el.setAttribute('inert', '');
+    else el.removeAttribute('inert');
+  }
+}
+
+function showLock(message = '') {
+  locked = true;
+  guideMode = false;
+  stopSyncTimers();
+  closeEdit();
+  stopSplash();
+  showLockError(message);
+  const input = $('lockCode');
+  input.value = '';
+  $('lock').hidden = false;
+  document.body.classList.add('is-locked');
+  setAppInert(true);
+  setTimeout(() => {
+    if (locked) input.focus();
+  }, 60);
+}
+
+function hideLock() {
+  locked = false;
+  $('lock').hidden = true;
+  document.body.classList.remove('is-locked');
+  setAppInert(false);
+}
+
+function enterApp({ firstLogin = false } = {}) {
+  hideLock();
+  guideMode = firstLogin;
+  // Первый вход по коду — ОПЛАТЫ с подсказкой; иначе — ТРЕНИРОВКИ без подсказок.
+  const target = firstLogin ? 'payments' : 'trainings';
+  if (pageFromHash() !== target || location.hash !== `#${target}`) {
+    history.replaceState(null, '', `#${target}`);
+    route();
+  } else {
+    syncPageGuides();
+  }
+  runSplash();
+  startSync();
+}
+
+function shakeLock() {
+  const form = $('lockForm');
+  form.classList.remove('shake');
+  void form.offsetWidth;
+  form.classList.add('shake');
+  const input = $('lockCode');
+  input.focus();
+  input.select();
+}
+
+$('lockCode').addEventListener('input', () => {
+  const input = $('lockCode');
+  const formatted = formatCode(input.value);
+  if (input.value !== formatted) input.value = formatted;
+  showLockError('');
+});
+
+$('lockForm').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  if (!locked || checkingCode) return;
+  const input = $('lockCode');
+  const value = input.value;
+  checkingCode = true;
+  let ok = false;
+  try {
+    ok = await ensureAccessList();
+  } finally {
+    checkingCode = false;
+  }
+  if (!locked) return;
+  if (!ok) {
+    showLockError('Нет связи для проверки кода. Проверьте интернет и попробуйте снова.');
+    shakeLock();
+    return;
+  }
+  const res = verifyAccessCode(value, accessCodes);
+  if (res.status === 'ok') {
+    deviceHash = res.hash;
+    deviceCode = normalizeCode(value);
+    saveDeviceCodeHash(deviceHash);
+    saveDeviceCode(deviceCode);
+    syncMeta = {
+      id: res.id,
+      pending: payments.length > 0 || trainings.length > 0,
+      serverUpdatedAt: syncMeta.id === res.id ? syncMeta.serverUpdatedAt : null,
+    };
+    saveSyncMeta(syncMeta);
+    input.value = '';
+    showLockError('');
+    enterApp({ firstLogin: true });
+    return;
+  }
+  if (res.status === 'empty') showLockError('Введите код');
+  else if (res.status === 'blocked') showLockError('Доступ по этому коду закрыт');
+  else showLockError('Неверный код');
+  shakeLock();
+});
+
+/**
+ * Проверяет доступ устройства (сохранённый хэш кода) по списку access.json.
+ * Устройство без кода — сразу экран входа. Устройство с кодом — сплэш и проверка:
+ * код open → приложение; block/нет в списке → экран входа с сообщением.
+ */
+async function checkStoredAccess() {
+  if (!deviceHash) {
+    showLock();
+    ensureAccessList();
+    return;
+  }
+  if (!deviceCode) {
+    // В прежней версии хранился только хэш кода. Один раз просим ввести код,
+    // чтобы сохранить его для синхронизации.
+    showLock('Введите код доступа ещё раз — это нужно для сохранения данных.');
+    ensureAccessList();
+    return;
+  }
+  runSplash();
+  const ok = await ensureAccessList();
+  if (!ok) {
+    showLock('Не удалось проверить доступ. Подключитесь к интернету и откройте приложение снова.');
+    return;
+  }
+  const status = findAccessStatus(deviceHash, accessCodes);
+  if (status === ACCESS_OPEN) {
+    const entry = accessCodes.find((c) => c.hash === deviceHash);
+    if (entry) prepareSyncIdentity(entry.id);
+    hideLock();
+    guideMode = false;
+    if (pageFromHash() !== 'trainings' || location.hash !== '#trainings') {
+      history.replaceState(null, '', '#trainings');
+      route();
+    } else {
+      syncPageGuides();
+    }
+    startSync();
+    return;
+  }
+  showLock(
+    status === 'block'
+      ? 'Доступ по этому коду закрыт. Введите новый код.'
+      : 'Код больше не действует. Введите новый код.',
+  );
+}
+
+/* --------------------- Синхронизация --------------------- */
+
+function currentSyncIdentity() {
+  if (!deviceHash || !deviceCode) return null;
+  const entry = accessCodes.find((c) => c.hash === deviceHash);
+  if (!entry) return null;
+  return { id: entry.id, code: deviceCode };
+}
+
+function prepareSyncIdentity(id) {
+  if (!Number.isInteger(id) || syncMeta.id === id) return;
+  syncMeta = { id, pending: hasLocalSyncData(), serverUpdatedAt: null };
+  saveSyncMeta(syncMeta);
+}
+
+function markLocalChanged() {
+  localSeq += 1;
+  if (!syncEnabled() || locked) return;
+  const ident = currentSyncIdentity();
+  if (!ident) return;
+  if (syncMeta.id !== ident.id) {
+    syncMeta.id = ident.id;
+    syncMeta.serverUpdatedAt = null;
+  }
+  syncMeta.pending = true;
+  saveSyncMeta(syncMeta);
+  scheduleSync(600, false);
+}
+
+function stopSyncTimers() {
+  if (syncTimer) {
+    clearTimeout(syncTimer);
+    syncTimer = null;
+  }
+  if (syncRetryTimer) {
+    clearTimeout(syncRetryTimer);
+    syncRetryTimer = null;
+  }
+  syncTimerPull = false;
+  syncAgain = false;
+  syncAgainPull = false;
+}
+
+function scheduleSync(delay = 600, pullFirst = false) {
+  if (!syncEnabled() || locked || !currentSyncIdentity()) return;
+  if (syncTimer) clearTimeout(syncTimer);
+  syncTimerPull = pullFirst;
+  syncTimer = setTimeout(() => {
+    syncTimer = null;
+    const pull = syncTimerPull;
+    syncTimerPull = false;
+    runSync(pull);
+  }, delay);
+}
+
+function scheduleSyncRetry() {
+  if (syncRetryTimer) clearTimeout(syncRetryTimer);
+  if (!syncEnabled() || locked) return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  syncRetryTimer = setTimeout(() => {
+    syncRetryTimer = null;
+    if (!syncEnabled() || locked || !currentSyncIdentity()) return;
+    if (syncMeta.pending) scheduleSync(0, false);
+  }, 20000);
+}
+
+function startSync() {
+  if (!syncEnabled() || locked || !currentSyncIdentity()) return;
+  if (syncMeta.pending) scheduleSync(0, false);
+  else runSync(true);
+}
+
+function applySyncState(split) {
+  payments = split.payments;
+  trainings = split.trainings;
+  deletedPayments = split.deletedPayments;
+  deletedTrainings = split.deletedTrainings;
+  pruneTombstones();
+  if (selectedTrainingId && !trainings.some((t) => t.id === selectedTrainingId)) selectedTrainingId = null;
+  saveData(currentData());
+  if (!appReady || locked) return;
+  renderCurrentPage({ scrollToData: false });
+}
+
+async function doSync(ident, pullFirst) {
+  const sameIdentity = () => {
+    if (locked) return false;
+    const cur = currentSyncIdentity();
+    return !!cur && cur.id === ident.id && cur.code === ident.code;
+  };
+
+  if (pullFirst && !syncMeta.pending) {
+    const seqAtStart = localSeq;
+    const remote = await pullSnapshot(ident.id, ident.code);
+    if (!sameIdentity()) return false;
+    if (localSeq === seqAtStart && !syncMeta.pending) {
+      if (remote.ok) {
+        if (remote.updatedAt) {
+          const local = syncPayload();
+          const mergedPay = mergeSyncRecords(local.payments, remote.payments);
+          const mergedTrain = mergeSyncRecords(local.trainings, remote.trainings || []);
+          const localHasExtra =
+            !syncListCoveredBy(mergedPay, remote.payments) ||
+            !syncListCoveredBy(mergedTrain, remote.trainings || []);
+          applySyncState(splitSyncSnapshot(mergedPay, mergedTrain));
+          if (!localHasExtra) {
+            syncMeta = { id: ident.id, pending: false, serverUpdatedAt: remote.updatedAt };
+            saveSyncMeta(syncMeta);
+            return true;
+          }
+          // На сервере нет части локальных записей или локальные новее — отправим объединённый снимок.
+          syncMeta.id = ident.id;
+          syncMeta.serverUpdatedAt = remote.updatedAt || syncMeta.serverUpdatedAt;
+          syncMeta.pending = true;
+          saveSyncMeta(syncMeta);
+        } else if (hasLocalSyncData()) {
+          // На сервере снимка ещё нет: отправляем локальные данные.
+          syncMeta.id = ident.id;
+          syncMeta.pending = true;
+          saveSyncMeta(syncMeta);
+        } else {
+          syncMeta = { id: ident.id, pending: false, serverUpdatedAt: null };
+          saveSyncMeta(syncMeta);
+          return true;
+        }
+      } else {
+        return false;
+      }
+    }
+    // Локальные данные изменились, пока шёл GET: отправляем актуальный снимок.
+  }
+
+  if (!sameIdentity()) return false;
+  const seq = localSeq;
+  const payload = syncPayload();
+  const res = await pushSnapshot(ident.id, ident.code, payload.payments, payload.trainings);
+  if (!sameIdentity()) return false;
+  if (res.ok) {
+    let pending = seq !== localSeq;
+    if (!pending) {
+      const localNow = syncPayload();
+      const mergedPay = mergeSyncRecords(localNow.payments, res.payments);
+      const mergedTrain = mergeSyncRecords(localNow.trainings, res.trainings);
+      const extra =
+        !syncListCoveredBy(mergedPay, res.payments) ||
+        !syncListCoveredBy(mergedTrain, res.trainings);
+      applySyncState(splitSyncSnapshot(mergedPay, mergedTrain));
+      pending = extra;
+    }
+    syncMeta.id = ident.id;
+    syncMeta.serverUpdatedAt = res.updatedAt || syncMeta.serverUpdatedAt;
+    syncMeta.pending = pending;
+    saveSyncMeta(syncMeta);
+    if (pending) scheduleSync(300, false);
+    return true;
+  }
+  if (!syncMeta.pending) {
+    syncMeta.id = ident.id;
+    syncMeta.pending = true;
+    saveSyncMeta(syncMeta);
+  }
+  scheduleSyncRetry();
+  return false;
+}
+
+function runSync(pullFirst = false) {
+  if (!syncEnabled() || locked || !currentSyncIdentity()) return Promise.resolve(false);
+  if (syncInFlight) {
+    syncAgain = true;
+    if (pullFirst) syncAgainPull = true;
+    return syncInFlight;
+  }
+  const ident = currentSyncIdentity();
+  syncInFlight = doSync(ident, pullFirst)
+    .catch(() => false)
+    .finally(() => {
+      syncInFlight = null;
+      if (syncAgain) {
+        const pull = syncAgainPull;
+        syncAgain = false;
+        syncAgainPull = false;
+        scheduleSync(80, pull);
+      }
+    });
+  return syncInFlight;
+}
+
+/* ------------------------------ Сплэш ------------------------------ */
+
+const SPLASH_PHRASE_AT = 2000;
+const SPLASH_LOGO_AT = 4000;
+const SPLASH_HIDE_AT = 6000;
+const SPLASH_FADE_MS = 450;
+
+let splashTimers = [];
+
+function clearSplashTimers() {
+  for (const id of splashTimers) clearTimeout(id);
+  splashTimers = [];
+}
+
+function resetSplashClasses(splash) {
+  splash.classList.remove('is-hello', 'is-phrase', 'is-logo', 'is-hiding');
+}
+
+function stopSplash() {
+  clearSplashTimers();
+  const splash = $('splash');
+  if (!splash) return;
+  resetSplashClasses(splash);
+  splash.hidden = true;
+}
+
+/**
+ * Сплэш не зависит от загрузки и всегда идёт полностью:
+ * «Привет!» (0–2 с) → фраза (2–4 с) → логотип сверху (4–6 с) → затухание (6–6,45 с) → ТРЕНИРОВКИ.
+ */
+function runSplash() {
+  const splash = $('splash');
+  if (!splash) return;
+  clearSplashTimers();
+  resetSplashClasses(splash);
+  splash.hidden = false;
+  void splash.offsetWidth; // сброс стилей перед запуском переходов
+  splash.classList.add('is-hello');
+  splashTimers.push(setTimeout(() => splash.classList.add('is-phrase'), SPLASH_PHRASE_AT));
+  splashTimers.push(
+    setTimeout(() => {
+      splash.classList.add('is-logo');
+    }, SPLASH_LOGO_AT),
+  );
+  splashTimers.push(setTimeout(() => splash.classList.add('is-hiding'), SPLASH_HIDE_AT));
+  splashTimers.push(
+    setTimeout(() => {
+      resetSplashClasses(splash);
+      splash.hidden = true;
+      splashTimers = [];
+    }, SPLASH_HIDE_AT + SPLASH_FADE_MS),
+  );
+}
+
+/* ------------------------------ События ------------------------------ */
+
+$('themeToggle').addEventListener('click', () => {
+  applyTheme(theme === 'dark' ? 'light' : 'dark');
+});
+
+$('addForm').addEventListener('submit', (event) => {
+  event.preventDefault();
+  addPayment();
+});
+
+$('paymentsList').addEventListener('click', (event) => {
+  const row = event.target.closest('.pay-row');
+  if (!row) return;
+  const id = row.dataset.id;
+  if (event.target.closest('[data-action="toggle-paid"]')) {
+    playCoin();
+    togglePaid(id);
+    return;
+  }
+  if (event.target.closest('[data-action="edit"]')) {
+    const p = findPayment(id);
+    if (p) openEdit(p);
+  }
+});
+
+$('trainingsList').addEventListener('click', (event) => {
+  const cell = event.target.closest('[data-action="cell"]');
+  if (cell) {
+    handleCellTap(cell.dataset.payment, Number(cell.dataset.idx));
+    return;
+  }
+  const remove = event.target.closest('[data-action="unmark"]');
+  if (remove) {
+    playMarkRemove();
+    handleUnmark(remove.dataset.payment);
+    return;
+  }
+  const dateInput = event.target.closest('input[data-action="mark-date"]');
+  if (dateInput) openDatePicker(dateInput);
+});
+
+$('trainingsList').addEventListener('change', (event) => {
+  const input = event.target.closest('input[data-action="mark-date"]');
+  if (!input) return;
+  const mark = trainings.find((t) => t.id === input.dataset.mark) || null;
+  if (!mark) {
+    renderTrainings();
+    return;
+  }
+  if (!isValidDateStr(input.value)) {
+    renderTrainings();
+    return;
+  }
+  mark.date = input.value;
+  mark.updatedAt = nextUpdatedAt();
+  persist();
+  playDate();
+  renderTrainings();
+});
+
+// Звук касания при переключении вкладок нижнего меню — внутри нажатия пользователя.
+const bottomNav = document.querySelector('.bottom-nav');
+if (bottomNav) {
+  bottomNav.addEventListener('click', (event) => {
+    const link = event.target.closest('.nav-item');
+    if (!link || locked) return;
+    const target = link.dataset.nav;
+    if (target && target !== currentPage) playTap();
+  });
+}
+
+window.addEventListener('hashchange', route);
+
+window.addEventListener('online', () => {
+  if (!appReady || locked) return;
+  if (syncMeta.pending) scheduleSync(0, false);
+  else runSync(true);
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || !appReady || locked) return;
+  if (syncMeta.pending) scheduleSync(0, false);
+});
+
+/* ------------------------------- Старт ------------------------------- */
+
+function init() {
+  applyTheme(theme, false);
+  initDateFields();
+
+  const now = new Date();
+  const today = todayStr(now);
+  setDateValue('addDate', today);
+
+  route();
+  appReady = true;
+  checkStoredAccess();
+
+  if (navigator.storage && typeof navigator.storage.persist === 'function') {
+    navigator.storage.persist().catch(() => {});
+  }
+
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    });
+  }
+}
+
+init();

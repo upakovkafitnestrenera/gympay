@@ -1,0 +1,122 @@
+// Service worker: офлайн-кэш (network-first с фолбэком из кэша).
+// При изменении списка файлов обновить PRECACHE и VERSION.
+
+const VERSION = 'v12';
+const CACHE_PREFIX = 'money-';
+const LEGACY_PREFIX = 'kirill-finance-';
+const CACHE = `${CACHE_PREFIX}${VERSION}`;
+
+const PRECACHE = [
+  './',
+  './index.html',
+  './styles.css',
+  './manifest.webmanifest',
+  './access.json',
+  './js/config.js',
+  './js/app.js',
+  './js/logic.js',
+  './js/storage.js',
+  './js/sync.js',
+  './js/charts.js',
+  './js/codes.js',
+  './js/sound.js',
+  './sounds/coin-drop.mp3',
+  './sounds/mark-add.mp3',
+  './sounds/scale-click.mp3',
+  './sounds/date-edit.mp3',
+  './sounds/whoosh.mp3',
+  './icons/icon-192.png',
+  './icons/icon-512.png',
+  './icons/icon-maskable-192.png',
+  './icons/icon-maskable-512.png',
+  './icons/apple-touch-icon.png',
+  './icons/favicon-32.png',
+];
+
+function abs(path) {
+  return new URL(path, self.registration.scope).href;
+}
+
+const INDEX_URL = abs('./index.html');
+const ACCESS_URL = abs('./access.json');
+
+self.addEventListener('install', (event) => {
+  event.waitUntil(
+    caches
+      .open(CACHE)
+      .then((cache) => cache.addAll(PRECACHE.map(abs)))
+      .then(() => self.skipWaiting()),
+  );
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    caches
+      .keys()
+      .then((keys) =>
+        Promise.all(
+          keys
+            .filter(
+              (key) =>
+                (key.startsWith(CACHE_PREFIX) || key.startsWith(LEGACY_PREFIX)) && key !== CACHE,
+            )
+            .map((key) => caches.delete(key)),
+        ),
+      )
+      .then(() => self.clients.claim()),
+  );
+});
+
+self.addEventListener('fetch', (event) => {
+  const req = event.request;
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+  if (url.origin !== self.location.origin) return;
+
+  // Навигация: сеть → кэш (index.html)
+  if (req.mode === 'navigate') {
+    event.respondWith(
+      fetch(req)
+        .then((res) => {
+          if (res && res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE).then((cache) => cache.put(INDEX_URL, copy));
+          }
+          return res;
+        })
+        .catch(() =>
+          caches.match(INDEX_URL).then((cached) => cached || caches.match(abs('./'))),
+        ),
+    );
+    return;
+  }
+
+  // access.json: всегда сеть (без HTTP-кэша), при офлайне — последняя копия из кэша
+  if (url.pathname === new URL(ACCESS_URL).pathname) {
+    event.respondWith(
+      fetch(req, { cache: 'no-store' })
+        .then((res) => {
+          if (res && res.ok && res.type === 'basic') {
+            const copy = res.clone();
+            caches.open(CACHE).then((cache) => cache.put(ACCESS_URL, copy));
+          }
+          return res;
+        })
+        .catch(() => caches.match(ACCESS_URL).then((cached) => cached || Response.error())),
+    );
+    return;
+  }
+
+  // Остальные файлы: сеть → кэш; успешный ответ обновляет кэш
+  event.respondWith(
+    fetch(req)
+      .then((res) => {
+        if (res && res.ok && res.type === 'basic') {
+          const copy = res.clone();
+          caches.open(CACHE).then((cache) => cache.put(req, copy));
+        }
+        return res;
+      })
+      .catch(() => caches.match(req).then((cached) => cached || Response.error())),
+  );
+});

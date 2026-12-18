@@ -1,0 +1,510 @@
+<!doctype html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#151c2a">
+  <meta name="description" content="Gym&Pay — оплаты, тренировки, расписание и контракты: учёт оплат, отметки тренировок, события и итоги по месяцам">
+  <title>Gym&amp;Pay</title>
+  <script>
+    // Тема применяется до первой отрисовки, чтобы не было вспышки.
+    (function () {
+      try {
+        var t = localStorage.getItem('money.theme');
+        if (t !== 'light' && t !== 'dark') {
+          t = localStorage.getItem('kirill-finance.theme');
+          if (t === 'light' || t === 'dark') {
+            localStorage.setItem('money.theme', t);
+            localStorage.removeItem('kirill-finance.theme');
+          }
+        }
+        if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
+      } catch (e) { /* игнорируем */ }
+    })();
+  </script>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Gym&amp;Pay">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="is-locked">
+
+  <!-- Замок: вход по коду доступа. Пока доступ не подтверждён, приложение скрыто. -->
+  <div class="lock" id="lock" role="dialog" aria-modal="true" aria-labelledby="lockTitle" hidden>
+    <img class="lock-logo" src="icons/icon-192.png" width="76" height="76" alt="">
+    <h1 class="lock-title" id="lockTitle">Вход по коду</h1>
+    <p class="lock-sub">Введите код доступа</p>
+    <form class="lock-form" id="lockForm" autocomplete="off" novalidate>
+      <input class="inp lock-input" id="lockCode" type="text" inputmode="text" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" maxlength="14" placeholder="XXXX-XXXX-XXXX" aria-label="Код доступа">
+      <button class="btn btn-primary lock-submit" type="submit">Войти</button>
+    </form>
+    <div class="lock-error" id="lockError" role="alert" hidden></div>
+  </div>
+
+  <!-- Сплэш (6,5 сек, не зависит от загрузки):
+       «Привет!» → 2 сек → фраза → 2 сек → логотип сверху → 2 сек → переход в ТРЕНИРОВКИ.
+       Сначала показывается, только когда приложение разблокировано. -->
+  <div id="splash" class="splash" aria-hidden="true" hidden>
+    <img class="splash-icon" src="icons/icon-192.png" width="104" height="104" alt="">
+    <div class="splash-hello">Привет!</div>
+    <div class="splash-phrase">Порядок в финансах<br>рождает свободу.</div>
+  </div>
+
+  <header class="appbar">
+    <img class="appbar-logo" src="icons/icon-192.png" width="30" height="30" alt="">
+    <h1 class="appbar-title" id="pageTitle">ТРЕНИРОВКИ</h1>
+    <button id="themeToggle" class="theme-switch" type="button" role="switch" aria-checked="false" aria-label="Переключить на светлую тему">
+      <span class="theme-switch-knob"></span>
+    </button>
+  </header>
+
+  <main id="main">
+
+    <!-- ===================== ТРЕНИРОВКИ ===================== -->
+    <section class="page page-trainings" id="page-trainings" data-page="trainings">
+      <div class="panel page-guide" data-guide="trainings" hidden>
+        <h2 class="help-title">ТРЕНИРОВКИ</h2>
+        <ul class="help-list">
+          <li>Каждый блок из ОПЛАТ — карточка со шкалой. Нажмите на свободную ячейку — тренировка отметится (звучит короткий клик).</li>
+          <li>Заполненные ячейки показывают номера по порядку: 1, 2, 3… Слева направо. Пустые ячейки остаются пустыми; в завершённых блоках номера тоже видны.</li>
+          <li>Нажмите на заполненную ячейку, чтобы выбрать отметку, и на дату сверху — её можно изменить в календаре. Снять отметку — повторным нажатием на выбранную ячейку или крестиком.</li>
+          <li>Когда все тренировки блока отмечены, блок переезжает в раздел «Завершённые»; его можно открыть и снять отметку.</li>
+        </ul>
+      </div>
+      <p class="page-hint" id="trainingsHint" hidden>Нажмите на ячейку, чтобы отметить тренировку. Дата отметки по умолчанию сегодня — её можно изменить, нажав на дату.</p>
+      <div class="train-list" id="trainingsList"></div>
+    </section>
+
+    <!-- ===================== ОПЛАТЫ ===================== -->
+    <section class="page page-payments" id="page-payments" data-page="payments" hidden>
+      <div class="panel page-guide guide-payments" data-guide="payments" hidden>
+        <h2 class="help-title">ОПЛАТЫ</h2>
+        <ul class="help-list">
+          <li>Сверху — строка ввода: имя, сумма, блок, дата. Нажмите «+» — новая оплата появится в списке сверху и сразу будет отмечена оплаченной (звучит звук монеты).</li>
+          <li>«Блок» — количество тренировок: 1, 4, 8, 10, 12 или 24. Монетка переключает «оплачено / не оплачено» (звучит звон монет). Неоплаченные записи тоже видны в ТРЕНИРОВКАХ и КОНТРАКТАХ.</li>
+          <li>Нажмите на имя (рядом с ним маленький карандаш) — откроется редактирование или удаление. Если по оплате уже есть отметки, удаление спросит подтверждение и удалит их.</li>
+          <li>Внизу — резервная копия: «Экспорт» сохраняет оплаты, отметки и события РАСПИСАНИЯ в файл; «Импорт» заменяет данные из файла.</li>
+        </ul>
+      </div>
+      <div class="payments-top">
+        <div class="cols table-head" aria-hidden="true">
+          <span>имя</span>
+          <span>сумма</span>
+          <span>блок</span>
+          <span>дата</span>
+          <span class="col-center">
+            <svg class="coin-ico" viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="12" r="8.6"></circle>
+              <path d="M8.2 12.3l2.6 2.6 5-5.4"></path>
+            </svg>
+          </span>
+        </div>
+        <form class="cols add-form" id="addForm" autocomplete="off" novalidate>
+          <input class="inp" id="addName" name="name" type="text" placeholder="Имя" maxlength="60" aria-label="Имя оплаты" enterkeyhint="next">
+          <input class="inp inp-amount" id="addAmount" name="amount" type="text" inputmode="decimal" placeholder="Сумма" maxlength="15" aria-label="Сумма" enterkeyhint="next">
+          <span class="block-field">
+            <select class="inp block-select" id="addBlock" name="block" aria-label="Блок — количество тренировок">
+              <option value="1" selected>1</option>
+              <option value="4">4</option>
+              <option value="8">8</option>
+              <option value="10">10</option>
+              <option value="12">12</option>
+              <option value="24">24</option>
+            </select>
+            <svg class="block-caret" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4"></path></svg>
+          </span>
+          <span class="date-field date-field-add" data-date-field>
+            <input class="date-native" id="addDate" name="date" type="date" aria-label="Дата оплаты">
+            <span class="date-text" data-date-text="addDate" aria-hidden="true"></span>
+          </span>
+          <button class="add-btn" type="submit" aria-label="Добавить оплату">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 5v14M5 12h14"></path>
+            </svg>
+          </button>
+        </form>
+      </div>
+
+      <div class="list" id="paymentsList"></div>
+
+      <div class="backup">
+        <span class="backup-label">Резервная копия</span>
+        <button type="button" class="ghost-btn" id="exportBtn">Экспорт</button>
+        <button type="button" class="ghost-btn" id="importBtn">Импорт</button>
+        <input type="file" id="importFile" accept="application/json,.json" hidden>
+      </div>
+    </section>
+
+    <!-- ===================== КОНТРАКТЫ (период, сводка, две диаграммы, контракты) ===================== -->
+    <section class="page page-contracts" id="page-contracts" data-page="contracts" hidden>
+      <div class="panel page-guide" data-guide="contracts" hidden>
+        <h2 class="help-title">КОНТРАКТЫ</h2>
+        <ul class="help-list">
+          <li>Вверху выберите период по месяцам «с … по …» — он общий для сводки, диаграмм и списка.</li>
+          <li>В сводке: «Оплачено всего» крупно и жирно, «Не оплачено всего» красным. Ниже — разбивка по размерам блоков (только оплаченные записи, без нулевых строк) и суммы по именам за период; неоплаченное показано красным.</li>
+          <li>Диаграмма «Деньги»: выше нуля — оплаченные суммы, ниже нуля красным — неоплаченные. Нажмите на столбец — покажу точные суммы. Диаграмма «Тренировки» — столбцы по датам; нажатие покажет дату, количество и имена.</li>
+          <li>Ниже — контракты по именам: нажмите на строку оплаты, чтобы раскрыть нумерованный список дат её тренировок. Повторное нажатие свернёт список.</li>
+        </ul>
+      </div>
+      <div class="panel period-panel period-months">
+        <label class="period-field">
+          <span class="period-label">с</span>
+          <input class="inp period-input" id="contractFrom" type="month" aria-label="Начало периода (месяц)">
+        </label>
+        <label class="period-field">
+          <span class="period-label">по</span>
+          <input class="inp period-input" id="contractTo" type="month" aria-label="Конец периода (месяц)">
+        </label>
+      </div>
+
+      <div class="panel summary-panel" id="contractSummary" aria-label="Сводка за период">
+        <div class="summary-totals">
+          <div class="summary-cell">
+            <div class="summary-label">Оплачено всего</div>
+            <div class="summary-paid" id="contractPaidTotal">0</div>
+          </div>
+          <div class="summary-cell summary-cell-unpaid">
+            <div class="summary-label">Не оплачено всего</div>
+            <div class="summary-unpaid" id="contractUnpaidTotal">0</div>
+          </div>
+        </div>
+        <div class="summary-group">
+          <div class="summary-subtitle">По размерам блоков</div>
+          <div class="summary-rows" id="contractBlocks"></div>
+        </div>
+        <div class="summary-group">
+          <div class="summary-subtitle">По именам за период</div>
+          <div class="summary-rows" id="contractNames"></div>
+        </div>
+      </div>
+
+      <div class="panel chart-panel">
+        <div class="chart-head">
+          <h2 class="chart-title">Деньги</h2>
+          <div class="legend" aria-hidden="true">
+            <span class="legend-item"><i class="legend-dot fill-paid"></i>оплачено</span>
+            <span class="legend-item"><i class="legend-dot fill-unpaid"></i>не оплачено</span>
+          </div>
+        </div>
+        <div class="chart-detail" id="moneyDetail"></div>
+        <div class="chart-wrap">
+          <div class="chart-axis" aria-hidden="true"></div>
+          <div class="chart-scroll" id="moneyChart"></div>
+        </div>
+      </div>
+
+      <div class="panel chart-panel">
+        <div class="chart-head">
+          <h2 class="chart-title">Тренировки</h2>
+          <div class="legend" aria-hidden="true">
+            <span class="legend-item"><i class="legend-dot fill-training"></i>по датам</span>
+          </div>
+        </div>
+        <div class="chart-detail" id="trainingDetail"></div>
+        <div class="chart-wrap">
+          <div class="chart-axis" aria-hidden="true"></div>
+          <div class="chart-scroll" id="trainingChart"></div>
+        </div>
+      </div>
+
+      <h2 class="section-title">Контракты</h2>
+      <div class="list" id="contractsList"></div>
+    </section>
+
+    <!-- ===================== РАСПИСАНИЕ ===================== -->
+    <section class="page page-schedule" id="page-schedule" data-page="schedule" hidden>
+      <div class="panel page-guide" data-guide="schedule" hidden>
+        <h2 class="help-title">РАСПИСАНИЕ</h2>
+        <ul class="help-list">
+          <li>Вид переключается кнопками «День · Неделя · Месяц»; свайп влево-вправо листает дни, недели или месяцы. Кнопка «Сегодня» возвращает к текущей дате.</li>
+          <li>В настройках выберите диапазон часов «с … по …» (по умолчанию 07:00–23:00, шаг сетки 30 минут; последняя строка при «по 23:00» — 22:30).</li>
+          <li>Нажмите на свободный слот — откроется окно события: короткая фраза, дата, время начала и длительность (30 мин, 1 ч, 1,5 ч, 2 ч, 2,5 ч, 3 ч; по умолчанию 1 ч).</li>
+          <li>Событие занимает все свои 30-минутные слоты (например, 1,5 ч с 7:00 — это 7:00, 7:30 и 8:00; следующий свободный слот — 8:30). События после 24:00 переходят на следующий день.</li>
+          <li>Нажмите на существующее событие, чтобы изменить фразу, дату, время или длительность либо удалить его. В виде «Месяц» нажатие на день открывает этот день.</li>
+          <li>Звуки: нажатие на слот — мягкий щелчок, сохранение события — короткий сигнал, удаление — нисходящий звук, перелистывание — звук «вух». Расписание хранится на устройстве и входит в резервную копию.</li>
+        </ul>
+      </div>
+
+      <div class="panel schedule-top">
+        <div class="schedule-head">
+          <button type="button" class="schedule-arrow" id="schedulePrev" aria-label="Предыдущий период">‹</button>
+          <div class="schedule-title" id="scheduleTitle">—</div>
+          <button type="button" class="schedule-arrow" id="scheduleNext" aria-label="Следующий период">›</button>
+        </div>
+        <div class="schedule-controls">
+          <div class="segmented schedule-view-seg" id="scheduleViewSeg" role="group" aria-label="Вид расписания">
+            <button type="button" class="seg-btn" data-view="day" aria-pressed="true">День</button>
+            <button type="button" class="seg-btn" data-view="week" aria-pressed="false">Неделя</button>
+            <button type="button" class="seg-btn" data-view="month" aria-pressed="false">Месяц</button>
+          </div>
+          <button type="button" class="ghost-btn schedule-today" id="scheduleToday">Сегодня</button>
+          <button type="button" class="ghost-btn schedule-settings-btn" id="scheduleSettingsToggle" aria-expanded="false">Настройки</button>
+        </div>
+        <div class="schedule-settings" id="scheduleSettings" hidden>
+          <label class="schedule-range-field">
+            <span class="period-label">с</span>
+            <select class="inp schedule-hour" id="scheduleFrom" aria-label="Начало дня (час)"></select>
+          </label>
+          <label class="schedule-range-field">
+            <span class="period-label">по</span>
+            <select class="inp schedule-hour" id="scheduleTo" aria-label="Конец дня (час)"></select>
+          </label>
+        </div>
+      </div>
+
+      <div class="schedule-body" id="scheduleBody"></div>
+    </section>
+
+    <!-- ===================== ИНСТРУКЦИЯ ===================== -->
+    <section class="page" id="page-instructions" data-page="instructions" hidden>
+      <div class="panel help-panel">
+        <h2 class="help-title">ТРЕНИРОВКИ</h2>
+        <ul class="help-list">
+          <li>Здесь виден каждый блок из ОПЛАТ: сверху дата оплаты, справа дата отметки, ниже имя и шкала из ячеек — по числу тренировок в блоке.</li>
+          <li>Нажмите на свободную ячейку — тренировка отметится (звучит короткий клик). Заполненные ячейки показывают номера по порядку: 1, 2, 3… слева направо; пустые остаются пустыми.</li>
+          <li>Вверху справа показывается дата выбранной или последней отметки. Нажмите на заполненную ячейку, чтобы выбрать отметку; нажмите на дату, чтобы изменить её в календаре.</li>
+          <li>Снять отметку: нажмите ещё раз на выбранную (выделенную) ячейку или на крестик рядом с датой.</li>
+          <li>Дату отметки можно поставить любую — в том числе раньше даты оплаты или в будущем.</li>
+          <li>Когда все тренировки блока отмечены, блок переезжает вниз в раздел «Завершённые»; номера на шкале остаются видны. Блок можно открыть и снять ошибочную отметку — тогда он вернётся в активные.</li>
+          <li>Новые блоки — сверху; неоплаченные помечены красным «не оплачено».</li>
+          <li>Звуки: постановка отметки — короткий звук, снятие отметки — другой короткий звук, выбор отметки — тихий тап, изменение даты — мягкий клик. Переключение вкладок внизу — звук касания. Добавление оплаты и монетка озвучиваются в ОПЛАТАХ.</li>
+        </ul>
+      </div>
+
+      <div class="panel help-panel">
+        <h2 class="help-title">ОПЛАТЫ</h2>
+        <ul class="help-list">
+          <li>Сверху — строка ввода: имя, сумма, блок, дата. Дата по умолчанию сегодня, можно выбрать любую.</li>
+          <li>«Блок» — количество тренировок: 1, 4, 8, 10, 12 или 24. Например, 4 — это блок из четырёх тренировок.</li>
+          <li>Нажмите «+» — запись появится сверху списка. Новые записи сразу с галочкой (оплачено).</li>
+          <li>Монетка: галочка — оплачено, пустой кружок — не оплачено. Неоплаченные записи тоже видны в тренировках и контрактах: клиент может заниматься, а оплатить позже.</li>
+          <li>В КОНТРАКТАХ неоплаченное показано красным и не входит в «Оплачено всего» и в разбивку по размерам блоков; на диаграмме «Деньги» — красными столбцами ниже нуля.</li>
+          <li>Нажмите на имя (рядом с ним маленький карандаш) — откроется редактирование или удаление. Остальные поля строки окно не открывают. При удалении оплаты удаляются и её отметки тренировок (приложение спросит подтверждение).</li>
+          <li>При входе по коду в первый раз открываются ОПЛАТЫ с подсказкой; при переходе по вкладкам подсказка показывается на каждой странице.</li>
+          <li>Звуки: добавление оплаты — звук падающей монеты; переключение монетки — короткий звон монет.</li>
+        </ul>
+      </div>
+
+      <div class="panel help-panel">
+        <h2 class="help-title">РАСПИСАНИЕ</h2>
+        <ul class="help-list">
+          <li>Вкладка РАСПИСАНИЕ — личный календарь событий. Вид переключается кнопками «День · Неделя · Месяц».</li>
+          <li><strong>День:</strong> заголовок вида «пятница 18 декабря» и сетка слотов по 30 минут. <strong>Неделя:</strong> семь дней с событиями по времени. <strong>Месяц:</strong> календарь на месяц со всеми событиями; нажатие на день открывает его в виде «День».</li>
+          <li>Свайп влево-вправо листает вперёд-назад: в виде «День» — дни, «Неделя» — недели, «Месяц» — месяцы. Кнопка «Сегодня» возвращает к текущей дате.</li>
+          <li><strong>Настройки:</strong> диапазон часов «с … по …» с округлением до часа. По умолчанию 07:00–23:00; при «по 23:00» последняя строка сетки — 22:30.</li>
+          <li>Нажмите на свободный слот — откроется окно события: короткая фраза, дата, время начала и длительность: 30 мин, 1 ч, 1,5 ч, 2 ч, 2,5 ч или 3 ч (по умолчанию 1 ч).</li>
+          <li>Событие занимает все свои 30-минутные слоты и показывается одним объединённым блоком: например, 1,5 ч с 7:00 — это 7:00, 7:30 и 8:00, следующий свободный слот — 8:30.</li>
+          <li>Событие может заканчиваться после 24:00 — тогда оно занимает слоты и следующего дня. Наложение событий не допускается.</li>
+          <li>Нажмите на существующее событие, чтобы открыть то же окно: можно изменить фразу, дату, время начала или длительность (событие переместится) либо удалить его.</li>
+          <li>Звуки: нажатие на слот — мягкий щелчок, сохранение события — короткий сигнал, удаление — нисходящий звук, смена дня/недели/месяца (свайп или стрелки) и переход на день из «Недели»/«Месяца» — звук «вух».</li>
+          <li>Расписание хранится только на этом устройстве и входит в резервную копию (экспорт/импорт).</li>
+        </ul>
+      </div>
+
+      <div class="panel help-panel">
+        <h2 class="help-title">КОНТРАКТЫ</h2>
+        <ul class="help-list">
+          <li>Вверху — выбор периода по месяцам «с … по …». Он общий для сводки, обеих диаграмм и списка контрактов.</li>
+          <li><strong>Сводка за период:</strong> «Оплачено всего» — крупно и жирно; «Не оплачено всего» — красным. Ниже разбивка по размерам блоков (1, 4, 8, 10, 12, 24) — только по оплаченным записям, без нулевых строк; неоплаченные в разбивку не входят. Ещё ниже — суммы по именам за период; неоплаченное показано красным.</li>
+          <li><strong>Деньги:</strong> выше нуля — оплаченные суммы по месяцам, ниже нуля красным — неоплаченные. Нажмите на столбец — покажу точные суммы: оплачено и не оплачено.</li>
+          <li><strong>Тренировки:</strong> столбцы по датам — сколько тренировок отмечено в каждую дату. Нажмите на столбец — покажу дату, количество и имена.</li>
+          <li>Ниже — контракты по именам: все, кто есть в ОПЛАТАХ. Сначала идут имена, у которых последняя оплата ближе к сегодня.</li>
+          <li>Под именем — оплаты этого человека: сверху последние (ближайшие к сегодня), внизу первые. Каждая строка выглядит так: «оплачено 02.01.26 — 4 тренировки». Неоплаченные показаны красным: «не оплачено 10.02.26 — 4 тренировки».</li>
+          <li>Нажмите на строку оплаты — вниз раскроется нумерованный список тренировок: «1. 04.01.26», «2. 06.01.26». Повторное нажатие свернёт список. Если тренировок ещё нет, будет написано «тренировок пока нет».</li>
+          <li>Шкала прогресса с ячейками и номерами осталась на странице ТРЕНИРОВКИ.</li>
+        </ul>
+      </div>
+
+      <div class="panel help-panel">
+        <h2 class="help-title">РЕЗЕРВНАЯ КОПИЯ</h2>
+        <ul class="help-list">
+          <li>Данные хранятся на этом телефоне и, когда есть интернет, автоматически сохраняются в защищённом облачном хранилище. Один код можно использовать на нескольких устройствах — изменения объединяются без потери данных.</li>
+          <li>Без интернета изменения остаются на телефоне и досылаются автоматически, когда связь появится.</li>
+          <li>«Экспорт» внизу ОПЛАТ сохраняет файл с оплатами, отметками тренировок и событиями РАСПИСАНИЯ — держите его в надёжном месте.</li>
+          <li>«Импорт» заменяет все записи данными из файла (спросит подтверждение), включая события расписания. Старые файлы экспорта (без расписания) тоже подходят.</li>
+          <li>При очистке данных браузера оплаты и тренировки восстановятся автоматически после входа по коду (или из файла «Экспорт»); расписание — из файла «Экспорт».</li>
+          <li><strong>Переход на другой телефон:</strong> 1) на старом телефоне откройте ОПЛАТЫ → «Экспорт» и сохраните файл; перешлите его на новый телефон (мессенджером, почтой или в облако); 2) на новом телефоне откройте ссылку приложения, установите его и введите код доступа (если приложение его попросит); 3) откройте ОПЛАТЫ → «Импорт» и выберите сохранённый файл — оплаты, тренировки и расписание восстановятся.</li>
+        </ul>
+      </div>
+
+      <div class="panel help-panel">
+        <h2 class="help-title">ВХОД ПО КОДУ</h2>
+        <ul class="help-list">
+          <li>При первом запуске приложение попросит код доступа — его выдаёт владелец.</li>
+          <li>После входа код запоминается на этом устройстве и больше не спрашивается. Один и тот же код можно ввести на нескольких устройствах.</li>
+          <li>При первом входе по коду открываются ОПЛАТЫ с подсказкой; при переходе по вкладкам показывается подсказка текущей страницы. При следующих запусках и перезагрузках открываются ТРЕНИРОВКИ без подсказок.</li>
+          <li>Если после обновления приложение попросит код ещё раз — введите его: это нужно для сохранения данных.</li>
+          <li>Если доступ по коду закрыт, приложение снова попросит ввести код.</li>
+          <li>Вводить можно с дефисами или без, регистр не важен. Страница ИНСТРУКЦИЯ всегда доступна отдельной вкладкой; нажатие на логотип в шапке её не открывает.</li>
+        </ul>
+      </div>
+
+      <div class="panel help-panel">
+        <h2 class="help-title">УСТАНОВКА НА ANDROID</h2>
+        <ul class="help-list">
+          <li>Откройте приложение в Chrome → меню ⋮ → «Установить приложение» (или «Добавить на главный экран»).</li>
+          <li>Значок «Gym&amp;Pay» появится на главном экране; приложение работает офлайн.</li>
+        </ul>
+      </div>
+
+      <div class="panel help-panel">
+        <h2 class="help-title">УСТАНОВКА НА IPHONE</h2>
+        <ul class="help-list">
+          <li>Откройте ссылку приложения в Safari (именно Safari).</li>
+          <li>Нажмите «Поделиться» (квадрат со стрелкой вверх) → «На экран „Домой“» → «Добавить».</li>
+          <li>Значок «Gym&amp;Pay» появится на экране «Домой»; приложение работает офлайн.</li>
+        </ul>
+      </div>
+
+      <div class="panel help-panel">
+        <h2 class="help-title">ТЕМА</h2>
+        <ul class="help-list">
+          <li>Тёмная и светлая тема — переключатель-ползунок в правом верхнем углу.</li>
+          <li>Фон всех страниц, входа и сплэша — плавный диагональный градиент (светлее слева сверху, темнее справа снизу).</li>
+          <li>Выбор запоминается.</li>
+        </ul>
+      </div>
+    </section>
+
+  </main>
+
+  <nav class="bottom-nav" aria-label="Разделы">
+    <a class="nav-item" href="#trainings" data-nav="trainings">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M3.2 10v4M6.6 7.4v9.2M17.4 7.4v9.2M20.8 10v4M6.6 12h10.8"></path>
+      </svg>
+      <span>ТРЕНИРОВКИ</span>
+    </a>
+    <a class="nav-item" href="#payments" data-nav="payments">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="5" y="3" width="14" height="18" rx="2.5"></rect>
+        <path d="M8.5 8h7M8.5 12h7M8.5 16h4"></path>
+      </svg>
+      <span>ОПЛАТЫ</span>
+    </a>
+    <a class="nav-item" href="#schedule" data-nav="schedule">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="4" y="5" width="16" height="15" rx="2.5"></rect>
+        <path d="M4 9.5h16M8 3.5v3M16 3.5v3M8.2 13h.9M12 13h.9M15.8 13h.9M8.2 16.5h.9M12 16.5h.9"></path>
+      </svg>
+      <span>РАСПИСАНИЕ</span>
+    </a>
+    <a class="nav-item" href="#contracts" data-nav="contracts">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="5" y="3" width="14" height="18" rx="2.5"></rect>
+        <path d="M8.3 8.4l1.5 1.5 3-3.2M14.2 9.4h2.4M8.5 14h7M8.5 17h4.5"></path>
+      </svg>
+      <span>КОНТРАКТЫ</span>
+    </a>
+    <a class="nav-item" href="#instructions" data-nav="instructions">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M12 6.6C10.6 5.4 8.6 4.9 6 4.9c-1 0-1.9.1-2.7.3v13.5c.8-.2 1.7-.3 2.7-.3 2.6 0 4.6.5 6 1.7 1.4-1.2 3.4-1.7 6-1.7 1 0 1.9.1 2.7.3V5.2c-.8-.2-1.7-.3-2.7-.3-2.6 0-4.6.5-6 1.7Z"></path>
+        <path d="M12 6.6v13.5"></path>
+      </svg>
+      <span>ИНСТРУКЦИЯ</span>
+    </a>
+  </nav>
+
+  <!-- Редактирование оплаты -->
+  <dialog class="sheet" id="editDialog" aria-labelledby="editTitle">
+    <form class="sheet-form" id="editForm" autocomplete="off" novalidate>
+      <h2 class="sheet-title" id="editTitle">Редактирование</h2>
+
+      <label class="form-field">
+        <span class="form-label">имя</span>
+        <input class="inp inp-block" id="editName" type="text" maxlength="60" autocomplete="off">
+      </label>
+
+      <div class="form-row">
+        <label class="form-field">
+          <span class="form-label">сумма</span>
+          <input class="inp inp-block inp-amount" id="editAmount" type="text" inputmode="decimal" maxlength="15" autocomplete="off">
+        </label>
+        <label class="form-field">
+          <span class="form-label">дата оплаты</span>
+          <span class="date-field date-field-block" data-date-field>
+            <input class="date-native" id="editDate" type="date" aria-label="Дата оплаты">
+            <span class="date-text" data-date-text="editDate" aria-hidden="true"></span>
+          </span>
+        </label>
+      </div>
+
+      <div class="form-field">
+        <span class="form-label">блок — количество тренировок</span>
+        <div class="segmented segmented-blocks" role="group" aria-label="Блок — количество тренировок">
+          <button type="button" class="seg-btn" data-block="1" aria-pressed="true">1</button>
+          <button type="button" class="seg-btn" data-block="4" aria-pressed="false">4</button>
+          <button type="button" class="seg-btn" data-block="8" aria-pressed="false">8</button>
+          <button type="button" class="seg-btn" data-block="10" aria-pressed="false">10</button>
+          <button type="button" class="seg-btn" data-block="12" aria-pressed="false">12</button>
+          <button type="button" class="seg-btn" data-block="24" aria-pressed="false">24</button>
+        </div>
+        <span class="form-hint" id="editBlockHint">1 тренировка</span>
+      </div>
+
+      <div class="sheet-error" id="editError" role="alert" hidden></div>
+
+      <div class="sheet-actions">
+        <button type="button" class="btn btn-danger-ghost" id="editDelete">Удалить</button>
+        <span class="sheet-actions-spacer"></span>
+        <button type="button" class="btn btn-ghost" id="editCancel">Отмена</button>
+        <button type="submit" class="btn btn-primary" id="editSave">Сохранить</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Событие расписания: новое или редактирование существующего -->
+  <dialog class="sheet" id="eventDialog" aria-labelledby="eventDialogTitle">
+    <form class="sheet-form" id="eventForm" autocomplete="off" novalidate>
+      <h2 class="sheet-title" id="eventDialogTitle">Новое событие</h2>
+
+      <label class="form-field">
+        <span class="form-label">событие</span>
+        <input class="inp inp-block" id="eventTitleInput" type="text" maxlength="80" placeholder="Коротко: что за событие" autocomplete="off">
+      </label>
+
+      <div class="form-row">
+        <label class="form-field">
+          <span class="form-label">дата</span>
+          <span class="date-field date-field-block" data-date-field>
+            <input class="date-native" id="eventDate" type="date" aria-label="Дата события">
+            <span class="date-text" data-date-text="eventDate" aria-hidden="true"></span>
+          </span>
+        </label>
+        <label class="form-field">
+          <span class="form-label">начало</span>
+          <select class="inp inp-block" id="eventStart" aria-label="Время начала"></select>
+        </label>
+      </div>
+
+      <div class="form-field">
+        <span class="form-label">длительность</span>
+        <div class="segmented segmented-duration" id="eventDurationSeg" role="group" aria-label="Длительность события">
+          <button type="button" class="seg-btn" data-duration="30" aria-pressed="false">30 мин</button>
+          <button type="button" class="seg-btn" data-duration="60" aria-pressed="true">1 ч</button>
+          <button type="button" class="seg-btn" data-duration="90" aria-pressed="false">1,5 ч</button>
+          <button type="button" class="seg-btn" data-duration="120" aria-pressed="false">2 ч</button>
+          <button type="button" class="seg-btn" data-duration="150" aria-pressed="false">2,5 ч</button>
+          <button type="button" class="seg-btn" data-duration="180" aria-pressed="false">3 ч</button>
+        </div>
+      </div>
+
+      <div class="sheet-error" id="eventError" role="alert" hidden></div>
+
+      <div class="sheet-actions">
+        <button type="button" class="btn btn-danger-ghost" id="eventDelete" hidden>Удалить</button>
+        <span class="sheet-actions-spacer"></span>
+        <button type="button" class="btn btn-ghost" id="eventCancel">Отмена</button>
+        <button type="submit" class="btn btn-primary" id="eventSave">Сохранить</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,12 @@
+{
+  "name": "money",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Gym&Pay — PWA для учёта оплат и тренировок (без сборки и зависимостей)",
+  "scripts": {
+    "test": "node --test tests/",
+    "icons": "node tools/gen-icons.mjs",
+    "serve": "node tools/serve.mjs"
+  }
+}

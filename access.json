@@ -1,0 +1,56 @@
+{
+  "app": "money",
+  "version": 1,
+  "codes": [
+    {
+      "id": 1,
+      "hash": "b95dfdd89fb2761b03e20e7b89e05d29e03e63bd8fff0d77f67229d9ffb4145e",
+      "status": "open"
+    },
+    {
+      "id": 2,
+      "hash": "d3da2c532ba27501c2dd840346df6c857b7fabe3450c6b6aebd70996bd9f0fc5",
+      "status": "open"
+    },
+    {
+      "id": 3,
+      "hash": "84d8e858e52d532354ca028cb50821d6a5c866f4b1a291b78aba9148ab7342ec",
+      "status": "open"
+    },
+    {
+      "id": 4,
+      "hash": "fdcd0549d8afb2c6d0eb320b80ad7997e056b224dcdee458bc2f307178194277",
+      "status": "open"
+    },
+    {
+      "id": 5,
+      "hash": "1c956ad84f6062ae34b59ae1f3a8c93dbf85d7a851a5e72088a717ff8e92ec9a",
+      "status": "open"
+    },
+    {
+      "id": 6,
+      "hash": "e55fd03571c490db81028f76fa579190ccf9c2d7d45f89e4136e85e14f27dc62",
+      "status": "open"
+    },
+    {
+      "id": 7,
+      "hash": "1045b171969773b3692bea9ed5a441eddc00166903f071444a788ce4fdb18163",
+      "status": "open"
+    },
+    {
+      "id": 8,
+      "hash": "dba68cfdc40ad7148ca2dd3d611b7bbf47405e7e8296efa7b8189e24c6a6f1fe",
+      "status": "open"
+    },
+    {
+      "id": 9,
+      "hash": "19ef9ff485260b24462e55cca21a524fb4fe39b15349b402cf8249762ae74fb7",
+      "status": "open"
+    },
+    {
+      "id": 10,
+      "hash": "0dfa52dbd5cdc1126550bec4f17826f83506889ec147c1ce1a16472245aaa33c",
+      "status": "open"
+    }
+  ]
+}
