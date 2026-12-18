@@ -1,7 +1,7 @@
 // Service worker: офлайн-кэш (network-first с фолбэком из кэша).
 // При изменении списка файлов обновить PRECACHE и VERSION.
 
-const VERSION = 'v16';
+const VERSION = 'v17';
 const CACHE_PREFIX = 'money-';
 const LEGACY_PREFIX = 'kirill-finance-';
 const CACHE = `${CACHE_PREFIX}${VERSION}`;
@@ -32,7 +32,7 @@ const PRECACHE = [
   './icons/icon-maskable-512.png',
   './icons/apple-touch-icon.png',
   './icons/favicon-32.png',
-  './icons/logo-gold.png',
+  './icons/logo-source.png',
   './icons/splash/bg.jpg',
   './icons/splash/coin.png',
 ];
