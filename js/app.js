@@ -30,6 +30,7 @@ import {
   marksOf,
   contractOf,
   contractGroups,
+  nameKey,
   sortPaymentsNewest,
   reconcileTrainings,
   addDaysStr,
@@ -500,8 +501,6 @@ function renderTrainings() {
   list.replaceChildren();
   // В ТРЕНИРОВКИ попадают только оплаты тренировочных форматов; ведение сюда не попадает.
   const trainingPayments = payments.filter((p) => isTrainingFormat(p));
-  const hint = $('trainingsHint');
-  if (hint) hint.hidden = trainingPayments.length === 0;
 
   if (!trainingPayments.length) {
     list.append(emptyEl('Пока нет оплат тренировок. Добавьте оплату с форматом тренировки в разделе ОПЛАТЫ — здесь появится шкала тренировок.'));
@@ -1558,42 +1557,6 @@ function renderContractsSummary() {
     }
   }
 
-  const namesEl = $('contractNames');
-  namesEl.replaceChildren();
-  if (!data.names.length) {
-    const none = document.createElement('div');
-    none.className = 'summary-empty';
-    none.textContent = 'Записей за период нет';
-    namesEl.append(none);
-    return;
-  }
-  for (const n of data.names) {
-    const row = document.createElement('div');
-    row.className = 'summary-row summary-row-name';
-
-    const label = document.createElement('span');
-    label.className = 'summary-row-label summary-name';
-    label.textContent = n.name;
-    label.title = n.name;
-
-    const sums = document.createElement('span');
-    sums.className = 'summary-name-sums';
-
-    const paid = document.createElement('span');
-    paid.className = `summary-row-value${n.paidCents === 0 ? ' is-zero' : ''}`;
-    paid.textContent = formatAmount(n.paid);
-    sums.append(paid);
-
-    if (n.unpaidCents > 0) {
-      const unpaid = document.createElement('span');
-      unpaid.className = 'summary-unpaid-line';
-      unpaid.textContent = `не оплачено: ${formatAmount(n.unpaid)}`;
-      sums.append(unpaid);
-    }
-
-    row.append(label, sums);
-    namesEl.append(row);
-  }
 }
 
 function renderMoneySection(scrollToData) {
@@ -1720,17 +1683,41 @@ function renderContractsList() {
     list.append(emptyEl('Пока нет контрактов. Добавьте оплату в разделе ОПЛАТЫ.'));
     return;
   }
+  // Итоги за выбранный период по именам — показываем их в шапке каждого контракта.
+  const periodData = computeContractSummary(payments, contractsPeriod.from, contractsPeriod.to);
+  const periodByKey = new Map(periodData.names.map((n) => [nameKey(n.name), n]));
   const frag = document.createDocumentFragment();
   for (const group of contractGroups(payments, trainings)) {
     const section = document.createElement('section');
     section.className = 'contract-group';
     section.dataset.key = group.key;
 
+    const header = document.createElement('div');
+    header.className = 'contract-person';
+
     const name = document.createElement('h3');
-    name.className = 'contract-person';
+    name.className = 'contract-person-name';
     name.textContent = group.name;
     name.title = group.name;
-    section.append(name);
+
+    const stat = periodByKey.get(group.key) || { paid: 0, unpaid: 0, paidCents: 0, unpaidCents: 0 };
+    const sums = document.createElement('span');
+    sums.className = 'contract-person-sums';
+
+    const paid = document.createElement('span');
+    paid.className = 'contract-person-paid';
+    paid.textContent = formatAmount(stat.paid);
+    sums.append(paid);
+
+    if (stat.unpaidCents > 0) {
+      const unpaid = document.createElement('span');
+      unpaid.className = 'contract-person-unpaid';
+      unpaid.textContent = `не оплачено: ${formatAmount(stat.unpaid)}`;
+      sums.append(unpaid);
+    }
+
+    header.append(name, sums);
+    section.append(header);
 
     const box = document.createElement('div');
     box.className = 'contract-payments';
