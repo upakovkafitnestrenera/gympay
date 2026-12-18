@@ -1,7 +1,7 @@
 // Service worker: офлайн-кэш (network-first с фолбэком из кэша).
 // При изменении списка файлов обновить PRECACHE и VERSION.
 
-const VERSION = 'v19';
+const VERSION = 'v20';
 const CACHE_PREFIX = 'money-';
 const LEGACY_PREFIX = 'kirill-finance-';
 const CACHE = `${CACHE_PREFIX}${VERSION}`;
@@ -44,11 +44,30 @@ function abs(path) {
 const INDEX_URL = abs('./index.html');
 const ACCESS_URL = abs('./access.json');
 
+// Загрузка файлов в кэш мимо HTTP-кэша браузера (GitHub Pages держит файлы в HTTP-кэше до 10 минут).
+function fetchFresh(url) {
+  try {
+    return fetch(new Request(url, { cache: 'reload' }));
+  } catch {
+    return fetch(url);
+  }
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
       .open(CACHE)
-      .then((cache) => cache.addAll(PRECACHE.map(abs)))
+      .then((cache) =>
+        Promise.all(
+          PRECACHE.map((path) => {
+            const url = abs(path);
+            return fetchFresh(url).then((res) => {
+              if (!res || !res.ok) throw new Error(`precache failed: ${path}`);
+              return cache.put(url, res);
+            });
+          }),
+        ),
+      )
       .then(() => self.skipWaiting()),
   );
 });
@@ -77,10 +96,10 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  // Навигация: сеть → кэш (index.html)
+  // Навигация: сеть → кэш (index.html); сеть — всегда мимо HTTP-кэша, чтобы обновления подхватывались сразу.
   if (req.mode === 'navigate') {
     event.respondWith(
-      fetch(req)
+      fetch(req, { cache: 'no-store' })
         .then((res) => {
           if (res && res.ok) {
             const copy = res.clone();
@@ -111,9 +130,15 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Остальные файлы: сеть → кэш; успешный ответ обновляет кэш
+  // Остальные файлы: сеть (мимо HTTP-кэша) → кэш; успешный ответ обновляет кэш
+  let network;
+  try {
+    network = fetch(req, { cache: 'no-store' });
+  } catch {
+    network = fetch(req);
+  }
   event.respondWith(
-    fetch(req)
+    network
       .then((res) => {
         if (res && res.ok && res.type === 'basic') {
           const copy = res.clone();

@@ -2526,8 +2526,18 @@ function init() {
   }
 
   if ('serviceWorker' in navigator) {
+    const swContainer = navigator.serviceWorker;
+    const hadController = Boolean(swContainer.controller);
+    let reloadingForUpdate = false;
+    // Когда новая версия service worker берёт управление, один раз перезагружаем страницу,
+    // чтобы приложение сразу работало на свежих файлах (без старого JS из памяти/кэша).
+    swContainer.addEventListener('controllerchange', () => {
+      if (!hadController || reloadingForUpdate) return;
+      reloadingForUpdate = true;
+      location.reload();
+    });
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js').catch(() => {});
+      swContainer.register('./sw.js').catch(() => {});
     });
   }
 }
