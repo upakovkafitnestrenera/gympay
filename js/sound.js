@@ -110,102 +110,106 @@ export function playPick() {
   }
 }
 
-// Записанные звуки (mp3) с ленивым созданием Audio и прогревом заранее.
+// Записанные звуки (mp3) воспроизводятся через Web Audio API: файлы один раз скачиваются
+// и декодируются в AudioBuffer, а каждый запуск создаёт AudioBufferSourceNode.
+// HTMLAudioElement не используется — система не считает приложение медиаплеером и не
+// показывает карточку «Сейчас играет» на экране блокировки.
 // clip — короткий фрагмент файла: { from, dur } в секундах (для длинных записей).
+const sampleBytes = new Map();
+const sampleBuffers = new Map();
+const samplePlayers = [];
+
+function fetchSampleBytes(src) {
+  let p = sampleBytes.get(src);
+  if (p) return p;
+  if (typeof fetch !== 'function') return Promise.reject(new Error('fetch недоступен'));
+  p = fetch(src)
+    .then((res) => {
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return res.arrayBuffer();
+    })
+    .catch((err) => {
+      sampleBytes.delete(src);
+      throw err;
+    });
+  sampleBytes.set(src, p);
+  return p;
+}
+
+function loadSampleBuffer(src) {
+  const existing = sampleBuffers.get(src);
+  if (existing) return existing;
+  const c = getCtx();
+  if (!c) return Promise.reject(new Error('AudioContext недоступен'));
+  const p = fetchSampleBytes(src)
+    .then((bytes) => new Promise((resolve, reject) => {
+      try {
+        // Копия буфера: decodeAudioData может отсоединить исходный ArrayBuffer.
+        c.decodeAudioData(bytes.slice(0), resolve, reject);
+      } catch (err) {
+        reject(err);
+      }
+    }))
+    .catch((err) => {
+      sampleBuffers.delete(src);
+      throw err;
+    });
+  sampleBuffers.set(src, p);
+  return p;
+}
+
 function createSamplePlayer(src, volume, clip = null) {
-  let audio = null;
-  let stopTimer = null;
-  let playSeq = 0;
-
-  function ensure() {
-    if (audio) return audio;
-    if (typeof Audio === 'undefined') return null;
+  function playBuffer(buffer) {
+    const c = readyCtx();
+    if (!c || !buffer) return;
     try {
-      audio = new Audio(src);
-      audio.preload = 'auto';
-      audio.volume = volume;
-      audio.load();
+      const source = c.createBufferSource();
+      source.buffer = buffer;
+      const gain = c.createGain();
+      gain.gain.value = volume;
+      source.connect(gain);
+      gain.connect(c.destination);
+      if (clip) {
+        const offset = Math.max(0, Math.min(clip.from, buffer.duration));
+        const dur = Math.min(clip.dur, Math.max(0.001, buffer.duration - offset));
+        source.start(0, offset, dur);
+      } else {
+        source.start(0);
+      }
+      source.onended = () => {
+        try {
+          source.disconnect();
+          gain.disconnect();
+        } catch {
+          /* игнорируем */
+        }
+      };
     } catch {
-      audio = null;
+      /* звук не должен ломать приложение */
     }
-    return audio;
   }
 
-  function stopClip() {
-    if (stopTimer) {
-      clearTimeout(stopTimer);
-      stopTimer = null;
-    }
-    if (!audio) return;
-    try {
-      audio.pause();
-    } catch {
-      /* игнорируем */
-    }
-  }
-
-  return {
+  const player = {
     preload() {
-      ensure();
+      // Скачиваем файл заранее; декодирование запускается после первого жеста.
+      fetchSampleBytes(src).catch(() => {});
+    },
+    // Вызывается внутри пользовательского жеста: контекст уже создан/возобновлён,
+    // поэтому декодируем все звуки заранее, чтобы первые нажатия звучали без задержки.
+    prepare() {
+      loadSampleBuffer(src).catch(() => {});
     },
     play() {
       try {
-        const a = ensure();
-        if (!a) return;
-        playSeq += 1;
-        a.muted = false;
-        stopClip();
-        try {
-          a.currentTime = clip ? clip.from : 0;
-        } catch {
-          /* игнорируем */
-        }
-        const p = a.play();
-        if (p && typeof p.catch === 'function') p.catch(() => {});
-        if (clip) {
-          stopTimer = setTimeout(stopClip, Math.round(clip.dur * 1000));
-        }
-      } catch {
-        /* звук не должен ломать приложение */
-      }
-    },
-    // «Прогрев» внутри пользовательского жеста: беззвучно запускаем и сразу ставим на паузу,
-    // чтобы браузер разрешил воспроизведение позже (например, звук монеты на сплэше).
-    unlock() {
-      try {
-        const a = ensure();
-        if (!a) return;
-        const seq = playSeq;
-        a.muted = true;
-        try {
-          a.currentTime = clip ? clip.from : 0;
-        } catch {
-          /* игнорируем */
-        }
-        const reset = () => {
-          a.muted = false;
-          // Если за это время уже запустился настоящий звук — не останавливаем его.
-          if (playSeq !== seq) return;
-          try {
-            a.pause();
-            a.currentTime = clip ? clip.from : 0;
-          } catch {
-            /* игнорируем */
-          }
-        };
-        const p = a.play();
-        if (p && typeof p.then === 'function') {
-          p.then(reset, () => {
-            a.muted = false;
-          });
-        } else {
-          reset();
-        }
+        if (!readyCtx()) return;
+        loadSampleBuffer(src).then(playBuffer, () => {});
       } catch {
         /* звук не должен ломать приложение */
       }
     },
   };
+  samplePlayers.push(player);
+  return player;
 }
 
 // Добавление оплаты — записанный звук падения монеты.
@@ -224,7 +228,7 @@ const datePlayer = createSamplePlayer('./sounds/date-edit.mp3', 0.85);
 // Источник: Freesound #425706 «Woosh_Medium_Short_01.wav» by moogy73, лицензия CC0.
 const whooshPlayer = createSamplePlayer('./sounds/whoosh.mp3', 0.7, { from: 0.05, dur: 0.8 });
 
-// Прогреваем звуки заранее, чтобы первое нажатие звучало без задержки.
+// Скачиваем звуки заранее, чтобы первое нажатие звучало без задержки.
 addPlayer.preload();
 markAddPlayer.preload();
 markRemovePlayer.preload();
@@ -234,11 +238,7 @@ whooshPlayer.preload();
 /** Разблокировать звуки по первому касанию/нажатию (best-effort, для звука монеты на сплэше). */
 export function unlockSounds() {
   readyCtx();
-  addPlayer.unlock();
-  markAddPlayer.unlock();
-  markRemovePlayer.unlock();
-  datePlayer.unlock();
-  whooshPlayer.unlock();
+  for (const player of samplePlayers) player.prepare();
 }
 
 /** Звук монеты: при добавлении новой оплаты и на сплэше (в начале вращения монеты). */
