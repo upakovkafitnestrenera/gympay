@@ -1,6 +1,6 @@
 // Генератор PNG-иконок Gym&Pay без внешних зависимостей.
-// Рисует знак: оранжевая монета с ₽ и неоновой штангой на тёмном фоне.
-// Масштаб подобран так, чтобы знак хорошо читался на экране «Домой» (48 px и крупнее).
+// Берёт мастер-логотип icons/logo-source.png (тёмная плитка с монетой ₽ на штанге)
+// и собирает из него все иконки PWA: обычные, maskable, apple-touch и favicon.
 // Запуск: node tools/gen-icons.mjs
 
 import zlib from 'node:zlib';
@@ -9,7 +9,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const OUT_DIR = path.join(ROOT, 'icons');
+const ICONS_DIR = path.join(ROOT, 'icons');
+const SOURCE = path.join(ICONS_DIR, 'logo-source.png');
 
 /* ----------------------------- PNG ----------------------------- */
 
@@ -45,9 +46,6 @@ function encodePNG(width, height, rgba) {
   ihdr.writeUInt32BE(height, 4);
   ihdr[8] = 8;
   ihdr[9] = 6;
-  ihdr[10] = 0;
-  ihdr[11] = 0;
-  ihdr[12] = 0;
   const stride = width * 4;
   const raw = Buffer.alloc((stride + 1) * height);
   for (let y = 0; y < height; y += 1) {
@@ -62,190 +60,237 @@ function encodePNG(width, height, rgba) {
   ]);
 }
 
-/* --------------------------- Рисование --------------------------- */
-
-const clamp01 = (v) => Math.max(0, Math.min(1, v));
-const lerp = (a, b, t) => a + (b - a) * t;
-
-/** SDF скруглённого прямоугольника: отрицательно внутри. */
-function sdRoundBox(px, py, hx, hy, r) {
-  const qx = Math.abs(px) - (hx - r);
-  const qy = Math.abs(py) - (hy - r);
-  const ax = Math.max(qx, 0);
-  const ay = Math.max(qy, 0);
-  return Math.min(Math.max(qx, qy), 0) + Math.hypot(ax, ay) - r;
+function decodePNG(file) {
+  const buf = fs.readFileSync(file);
+  if (buf.readUInt32BE(0) !== 0x89504e47) throw new Error('logo-source.png: не PNG');
+  let pos = 8;
+  let width = 0;
+  let height = 0;
+  let bitDepth = 0;
+  let colorType = 0;
+  let interlace = 0;
+  const idat = [];
+  while (pos < buf.length) {
+    const len = buf.readUInt32BE(pos);
+    const type = buf.toString('ascii', pos + 4, pos + 8);
+    const data = buf.subarray(pos + 8, pos + 8 + len);
+    if (type === 'IHDR') {
+      width = data.readUInt32BE(0);
+      height = data.readUInt32BE(4);
+      bitDepth = data[8];
+      colorType = data[9];
+      interlace = data[12];
+    } else if (type === 'IDAT') idat.push(data);
+    else if (type === 'IEND') break;
+    pos += 12 + len;
+  }
+  if (bitDepth !== 8 || interlace !== 0 || (colorType !== 2 && colorType !== 6)) {
+    throw new Error(`logo-source.png: неподдерживаемый формат (bitDepth=${bitDepth}, colorType=${colorType})`);
+  }
+  const channels = colorType === 6 ? 4 : 3;
+  const raw = zlib.inflateSync(Buffer.concat(idat));
+  const stride = width * channels;
+  const rgba = Buffer.alloc(width * height * 4);
+  let prev = Buffer.alloc(stride);
+  for (let y = 0; y < height; y += 1) {
+    const ft = raw[y * (stride + 1)];
+    const line = Buffer.from(raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1)));
+    for (let x = 0; x < stride; x += 1) {
+      const a = x >= channels ? line[x - channels] : 0;
+      const b = prev[x];
+      const c = x >= channels ? prev[x - channels] : 0;
+      let v = line[x];
+      if (ft === 1) v = (v + a) & 255;
+      else if (ft === 2) v = (v + b) & 255;
+      else if (ft === 3) v = (v + ((a + b) >> 1)) & 255;
+      else if (ft === 4) {
+        const p = a + b - c;
+        const pa = Math.abs(p - a);
+        const pb = Math.abs(p - b);
+        const pc = Math.abs(p - c);
+        v = (v + (pa <= pb && pa <= pc ? a : pb <= pc ? b : c)) & 255;
+      }
+      line[x] = v;
+    }
+    for (let x = 0; x < width; x += 1) {
+      const o = (y * width + x) * 4;
+      if (channels === 4) {
+        rgba[o] = line[x * 4];
+        rgba[o + 1] = line[x * 4 + 1];
+        rgba[o + 2] = line[x * 4 + 2];
+        rgba[o + 3] = line[x * 4 + 3];
+      } else {
+        rgba[o] = line[x * 3];
+        rgba[o + 1] = line[x * 3 + 1];
+        rgba[o + 2] = line[x * 3 + 2];
+        rgba[o + 3] = 255;
+      }
+    }
+    prev = line;
+  }
+  return { width, height, data: rgba };
 }
 
-/** Знак ₽ в координатах монеты (единицы R): стойка, чаша, перекладина. */
-function inRuble(sx, sy, k) {
-  const x = sx / k;
-  const y = sy / k;
-  if (sdRoundBox(x + 0.205, y - 0.01, 0.095, 0.52, 0.035) <= 0) return true; // стойка
-  if (sdRoundBox(x + 0.09, y + 0.405, 0.21, 0.115, 0.04) <= 0) return true; // верх чаши
-  if (sdRoundBox(x + 0.09, y - 0.045, 0.21, 0.115, 0.04) <= 0) return true; // низ чаши
-  if (x >= 0.115) {
-    const rr = Math.hypot(x - 0.115, y + 0.18);
-    if (rr <= 0.34 && rr >= 0.11) return true; // дуга чаши
-  }
-  if (sdRoundBox(x - 0.015, y - 0.31, 0.425, 0.095, 0.035) <= 0) return true; // перекладина
-  return false;
+/* --------------------- Ресемплинг (Lanczos, премульт) --------------------- */
+
+function lanczos(x, a) {
+  if (x === 0) return 1;
+  if (x <= -a || x >= a) return 0;
+  const px = Math.PI * x;
+  return (a * Math.sin(px) * Math.sin(px / a)) / (px * px);
 }
 
-const NEON = [233, 255, 249];
-const DARK = [9, 12, 17];
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
-// Элементы штанги в локальных координатах (единицы R): [центр X, центр Y, hx, hy, радиус, толщина линии]
-// X — расстояние от центра по горизонтали (штанга зеркальная), Y — по вертикали.
-const STUB = [1.015, 0, 0.135, 0.1, 0.1, 0.85]; // короткий гриф у монеты (виден до блина)
-const PLATE_LINES = [
-  [1.305, 0, 0.195, 0.615, 0.195, 1.0], // большой блин
-  [1.655, 0, 0.145, 0.47, 0.145, 0.95], // средний блин
-];
-const KNOB = [1.895, 0, 0.08, 0.16, 0.08]; // концевик (залит)
-
-/** Цвет одной подвыборки в нормализованных координатах [0,1]. */
-function sample(u, v, cfg, out) {
-  // Фон: почти чёрный с лёгким сине-тёмным градиентом, как в приложении.
-  const tBg = clamp01(v * 0.92 + 0.04);
-  let r = lerp(11, 5, tBg);
-  let g = lerp(15, 7, tBg);
-  let b = lerp(22, 10, tBg);
-  const dx = u - 0.5;
-  const dy = v - 0.5;
-  const R = cfg.R;
-
-  // Мягкая подсветка в центре.
-  const distC = Math.hypot(dx, dy) / 0.5;
-  const lift = Math.max(0, 1 - distC * 1.15) * 0.35;
-  r += 6 * lift;
-  g += 9 * lift;
-  b += 14 * lift;
-
-  /* ----------------- Штанга (неоновые контуры) ----------------- */
-  const X = Math.abs(dx) / R;
-  const Y = Math.abs(dy) / R;
-  const w = cfg.stroke * cfg.strokeMul;
-
-  let onLine = false;
-  let minLineDist = Infinity;
-  let insidePlate = false;
-  for (const [cx, cy, hx, hy, rr, k] of PLATE_LINES) {
-    const d = sdRoundBox(X - cx, Y - cy, hx, hy, rr);
-    if (d <= 0) insidePlate = true;
-    const lw = w * k;
-    const dl = Math.abs(d + lw / 2) - lw / 2;
-    if (dl <= 0) onLine = true;
-    if (dl < minLineDist) minLineDist = dl;
-  }
-  // Гриф виден только между монетой и блинами — внутри блинов его нет.
-  if (!insidePlate) {
-    const dStub = sdRoundBox(X - STUB[0], Y - STUB[1], STUB[2], STUB[3], STUB[4]);
-    if (dStub <= 0) {
-      const lw = w * STUB[5];
-      const dl = Math.abs(dStub + lw / 2) - lw / 2;
-      if (dl <= 0) onLine = true;
-      if (dl < minLineDist) minLineDist = dl;
-    }
-  }
-  const dKnob = sdRoundBox(X - KNOB[0], Y - KNOB[1], KNOB[2], KNOB[3], KNOB[4]);
-  if (dKnob <= 0) onLine = true;
-  if (dKnob < minLineDist) minLineDist = dKnob;
-
-  // Неоновое свечение вокруг линий (на маленьких иконках слабее, чтобы не мылить).
-  const outside = Math.max(minLineDist, 0);
-  const glow = (Math.exp(-Math.pow(outside / 0.06, 2)) * 0.42 + Math.exp(-Math.pow(outside / 0.16, 2)) * 0.2) * cfg.glow;
-  r += 62 * glow;
-  g += 225 * glow;
-  b += 205 * glow;
-
-  if (onLine) {
-    r = NEON[0];
-    g = NEON[1];
-    b = NEON[2];
-  }
-
-  /* ------------------------ Монета ------------------------ */
-  const dc = Math.hypot(dx, dy) / R;
-  if (dc <= 1) {
-    // Оранжевый градиент: светлее сверху-слева, насыщеннее снизу-справа.
-    const tg = clamp01(((dx + dy) / (2 * R)) * 0.72 + 0.5);
-    const cr = lerp(255, 240, tg);
-    const cg = lerp(143, 82, tg);
-    const cb = lerp(42, 0, tg);
-
-    // Тёмное кольцо-гравировка между ободком и внутренним диском.
-    const inRing = dc > 0.848 && dc < 0.892;
-    if (inRing) {
-      r = DARK[0];
-      g = DARK[1];
-      b = DARK[2];
-    } else {
-      r = cr;
-      g = cg;
-      b = cb;
-    }
-
-    // Знак ₽ — тёмный вырез в монете.
-    if (inRuble(dx / R, dy / R, cfg.ruble)) {
-      r = DARK[0];
-      g = DARK[1];
-      b = DARK[2];
-    }
-  }
-
-  out[0] = Math.max(0, Math.min(255, r));
-  out[1] = Math.max(0, Math.min(255, g));
-  out[2] = Math.max(0, Math.min(255, b));
-}
-
-function renderIcon(size, cfg, ss = 3) {
-  const rgba = Buffer.alloc(size * size * 4);
-  const px = [0, 0, 0];
-  const total = ss * ss;
-  for (let y = 0; y < size; y += 1) {
-    for (let x = 0; x < size; x += 1) {
+function resample(img, outW, outH) {
+  const srcW = img.width;
+  const srcH = img.height;
+  const a = 3;
+  const tmp = { width: outW, height: srcH, data: Buffer.alloc(outW * srcH * 4) };
+  const sx = srcW / outW;
+  const supportX = a * Math.max(1, sx);
+  for (let y = 0; y < srcH; y += 1) {
+    for (let ox = 0; ox < outW; ox += 1) {
+      const cx = (ox + 0.5) * sx - 0.5;
+      const x0 = Math.ceil(cx - supportX);
+      const x1 = Math.floor(cx + supportX);
       let r = 0;
       let g = 0;
       let b = 0;
-      for (let sy = 0; sy < ss; sy += 1) {
-        for (let sx = 0; sx < ss; sx += 1) {
-          const u = (x + (sx + 0.5) / ss) / size;
-          const v = (y + (sy + 0.5) / ss) / size;
-          sample(u, v, cfg, px);
-          r += px[0];
-          g += px[1];
-          b += px[2];
-        }
+      let al = 0;
+      let wsum = 0;
+      for (let x = x0; x <= x1; x += 1) {
+        const xx = clamp(x, 0, srcW - 1);
+        const w = lanczos((x - cx) / Math.max(1, sx), a);
+        if (w === 0) continue;
+        const i = (y * srcW + xx) * 4;
+        const aa = img.data[i + 3] / 255;
+        r += img.data[i] * aa * w;
+        g += img.data[i + 1] * aa * w;
+        b += img.data[i + 2] * aa * w;
+        al += aa * w;
+        wsum += w;
       }
-      const i = (y * size + x) * 4;
-      rgba[i] = Math.round(r / total);
-      rgba[i + 1] = Math.round(g / total);
-      rgba[i + 2] = Math.round(b / total);
-      rgba[i + 3] = 255;
+      const o = (y * outW + ox) * 4;
+      if (wsum !== 0 && al > 1e-6) {
+        tmp.data[o] = clamp(Math.round(r / al), 0, 255);
+        tmp.data[o + 1] = clamp(Math.round(g / al), 0, 255);
+        tmp.data[o + 2] = clamp(Math.round(b / al), 0, 255);
+        tmp.data[o + 3] = clamp(Math.round((al / wsum) * 255), 0, 255);
+      }
     }
   }
-  return encodePNG(size, size, rgba);
+  const out = { width: outW, height: outH, data: Buffer.alloc(outW * outH * 4) };
+  const sy = srcH / outH;
+  const supportY = a * Math.max(1, sy);
+  for (let oy = 0; oy < outH; oy += 1) {
+    const cy = (oy + 0.5) * sy - 0.5;
+    const y0 = Math.ceil(cy - supportY);
+    const y1 = Math.floor(cy + supportY);
+    for (let x = 0; x < outW; x += 1) {
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      let al = 0;
+      let wsum = 0;
+      for (let y = y0; y <= y1; y += 1) {
+        const yy = clamp(y, 0, srcH - 1);
+        const w = lanczos((y - cy) / Math.max(1, sy), a);
+        if (w === 0) continue;
+        const i = (yy * outW + x) * 4;
+        const aa = tmp.data[i + 3] / 255;
+        r += tmp.data[i] * aa * w;
+        g += tmp.data[i + 1] * aa * w;
+        b += tmp.data[i + 2] * aa * w;
+        al += aa * w;
+        wsum += w;
+      }
+      const o = (oy * outW + x) * 4;
+      if (wsum !== 0 && al > 1e-6) {
+        out.data[o] = clamp(Math.round(r / al), 0, 255);
+        out.data[o + 1] = clamp(Math.round(g / al), 0, 255);
+        out.data[o + 2] = clamp(Math.round(b / al), 0, 255);
+        out.data[o + 3] = clamp(Math.round((al / wsum) * 255), 0, 255);
+      }
+    }
+  }
+  return out;
 }
 
-/* ----------------------------- Вывод ----------------------------- */
+/* --------------------------- Сборка иконок --------------------------- */
 
-// R — радиус монеты в долях стороны; stroke — толщина неоновой линии в долях R.
-// Маскабельная версия компактнее: знак целиком вписывается в безопасный круг 80%.
-const BASE = { stroke: 0.09, ruble: 1.0, glow: 1 };
+function createCanvas(size) {
+  return { width: size, height: size, data: Buffer.alloc(size * size * 4) };
+}
 
+function blendOver(dst, src, dx, dy) {
+  for (let y = 0; y < src.height; y += 1) {
+    const ty = dy + y;
+    if (ty < 0 || ty >= dst.height) continue;
+    for (let x = 0; x < src.width; x += 1) {
+      const tx = dx + x;
+      if (tx < 0 || tx >= dst.width) continue;
+      const s = (y * src.width + x) * 4;
+      const d = (ty * dst.width + tx) * 4;
+      const a = src.data[s + 3] / 255;
+      if (a <= 0) continue;
+      const inv = 1 - a;
+      // фон уже непрозрачный, поэтому просто альфа-композитинг поверх
+      dst.data[d] = Math.round(src.data[s] * a + dst.data[d] * inv);
+      dst.data[d + 1] = Math.round(src.data[s + 1] * a + dst.data[d + 1] * inv);
+      dst.data[d + 2] = Math.round(src.data[s + 2] * a + dst.data[d + 2] * inv);
+      dst.data[d + 3] = 255;
+    }
+  }
+}
+
+function fillGradient(img, from, to) {
+  const [r1, g1, b1] = from;
+  const [r2, g2, b2] = to;
+  for (let y = 0; y < img.height; y += 1) {
+    for (let x = 0; x < img.width; x += 1) {
+      const t = clamp((x + y) / (img.width + img.height - 2), 0, 1);
+      const i = (y * img.width + x) * 4;
+      img.data[i] = Math.round(r1 + (r2 - r1) * t);
+      img.data[i + 1] = Math.round(g1 + (g2 - g1) * t);
+      img.data[i + 2] = Math.round(b1 + (b2 - b1) * t);
+      img.data[i + 3] = 255;
+    }
+  }
+}
+
+function opaqueTile(master, size) {
+  // Плитка на тёмном фоне без прозрачности (для iOS: иконка не должна иметь альфа-канал)
+  const canvas = createCanvas(size);
+  fillGradient(canvas, [20, 23, 29], [8, 10, 14]);
+  const tile = resample(master, size, size);
+  blendOver(canvas, tile, 0, 0);
+  return canvas;
+}
+
+function maskableIcon(master, size) {
+  // Полноформатный фон + логотип в безопасной зоне 80%
+  const canvas = createCanvas(size);
+  fillGradient(canvas, [34, 38, 45], [10, 12, 17]);
+  const inner = Math.round(size * 0.86);
+  const tile = resample(master, inner, inner);
+  blendOver(canvas, tile, Math.round((size - inner) / 2), Math.round((size - inner) / 2));
+  return canvas;
+}
+
+const master = decodePNG(SOURCE);
 const ICONS = [
-  // [файл, размер, параметры, суперсэмплинг]
-  ['icon-192.png', 192, { ...BASE, R: 0.21, strokeMul: 1.0 }, 4],
-  ['icon-512.png', 512, { ...BASE, R: 0.21, strokeMul: 1.0 }, 3],
-  ['icon-maskable-192.png', 192, { ...BASE, R: 0.193, strokeMul: 1.04, glow: 0.9 }, 4],
-  ['icon-maskable-512.png', 512, { ...BASE, R: 0.193, strokeMul: 1.04, glow: 0.9 }, 3],
-  ['apple-touch-icon.png', 180, { ...BASE, R: 0.21, strokeMul: 1.0 }, 4],
-  ['favicon-32.png', 32, { ...BASE, R: 0.218, strokeMul: 1.34, glow: 0.45 }, 6],
+  ['icon-512.png', () => resample(master, 512, 512)],
+  ['icon-192.png', () => resample(master, 192, 192)],
+  ['icon-maskable-512.png', () => maskableIcon(master, 512)],
+  ['icon-maskable-192.png', () => maskableIcon(master, 192)],
+  ['apple-touch-icon.png', () => opaqueTile(master, 180)],
+  ['favicon-32.png', () => resample(master, 32, 32)],
 ];
 
-fs.mkdirSync(OUT_DIR, { recursive: true });
-for (const [name, size, cfg, ss] of ICONS) {
-  const png = renderIcon(size, cfg, ss);
-  fs.writeFileSync(path.join(OUT_DIR, name), png);
-  console.log(`${name}: ${size}x${size}, ${(png.length / 1024).toFixed(1)} КБ`);
+for (const [name, make] of ICONS) {
+  const img = make();
+  const png = encodePNG(img.width, img.height, img.data);
+  fs.writeFileSync(path.join(ICONS_DIR, name), png);
+  console.log(`${name}: ${img.width}x${img.height}, ${(png.length / 1024).toFixed(1)} КБ`);
 }

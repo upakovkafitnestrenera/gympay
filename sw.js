@@ -1,7 +1,7 @@
 // Service worker: офлайн-кэш (network-first с фолбэком из кэша).
 // При изменении списка файлов обновить PRECACHE и VERSION.
 
-const VERSION = 'v12';
+const VERSION = 'v13';
 const CACHE_PREFIX = 'money-';
 const LEGACY_PREFIX = 'kirill-finance-';
 const CACHE = `${CACHE_PREFIX}${VERSION}`;
@@ -20,6 +20,7 @@ const PRECACHE = [
   './js/charts.js',
   './js/codes.js',
   './js/sound.js',
+  './js/splash-coin.js',
   './sounds/coin-drop.mp3',
   './sounds/mark-add.mp3',
   './sounds/scale-click.mp3',
@@ -31,6 +32,8 @@ const PRECACHE = [
   './icons/icon-maskable-512.png',
   './icons/apple-touch-icon.png',
   './icons/favicon-32.png',
+  './icons/splash/bg.jpg',
+  './icons/splash/coin.png',
 ];
 
 function abs(path) {

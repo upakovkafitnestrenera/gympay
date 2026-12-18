@@ -115,6 +115,7 @@ export function playPick() {
 function createSamplePlayer(src, volume, clip = null) {
   let audio = null;
   let stopTimer = null;
+  let playSeq = 0;
 
   function ensure() {
     if (audio) return audio;
@@ -151,6 +152,8 @@ function createSamplePlayer(src, volume, clip = null) {
       try {
         const a = ensure();
         if (!a) return;
+        playSeq += 1;
+        a.muted = false;
         stopClip();
         try {
           a.currentTime = clip ? clip.from : 0;
@@ -161,6 +164,42 @@ function createSamplePlayer(src, volume, clip = null) {
         if (p && typeof p.catch === 'function') p.catch(() => {});
         if (clip) {
           stopTimer = setTimeout(stopClip, Math.round(clip.dur * 1000));
+        }
+      } catch {
+        /* звук не должен ломать приложение */
+      }
+    },
+    // «Прогрев» внутри пользовательского жеста: беззвучно запускаем и сразу ставим на паузу,
+    // чтобы браузер разрешил воспроизведение позже (например, звук монеты на сплэше).
+    unlock() {
+      try {
+        const a = ensure();
+        if (!a) return;
+        const seq = playSeq;
+        a.muted = true;
+        try {
+          a.currentTime = clip ? clip.from : 0;
+        } catch {
+          /* игнорируем */
+        }
+        const reset = () => {
+          a.muted = false;
+          // Если за это время уже запустился настоящий звук — не останавливаем его.
+          if (playSeq !== seq) return;
+          try {
+            a.pause();
+            a.currentTime = clip ? clip.from : 0;
+          } catch {
+            /* игнорируем */
+          }
+        };
+        const p = a.play();
+        if (p && typeof p.then === 'function') {
+          p.then(reset, () => {
+            a.muted = false;
+          });
+        } else {
+          reset();
         }
       } catch {
         /* звук не должен ломать приложение */
@@ -192,7 +231,17 @@ markRemovePlayer.preload();
 datePlayer.preload();
 whooshPlayer.preload();
 
-/** Звук при добавлении новой оплаты. */
+/** Разблокировать звуки по первому касанию/нажатию (best-effort, для звука монеты на сплэше). */
+export function unlockSounds() {
+  readyCtx();
+  addPlayer.unlock();
+  markAddPlayer.unlock();
+  markRemovePlayer.unlock();
+  datePlayer.unlock();
+  whooshPlayer.unlock();
+}
+
+/** Звук монеты: при добавлении новой оплаты и на сплэше (в начале вращения монеты). */
 export function playAdd() {
   addPlayer.play();
 }

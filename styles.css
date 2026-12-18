@@ -254,20 +254,51 @@ body.is-locked .bottom-nav {
   pointer-events: none;
 }
 
-.splash-icon {
-  width: 104px;
-  height: 104px;
+.splash-logo {
+  position: relative;
+  width: clamp(156px, 50vw, 200px);
+  aspect-ratio: 1;
   margin-bottom: 26px;
-  border-radius: 26px;
+  border-radius: 22.5%;
+  overflow: hidden;
   box-shadow: 0 18px 50px rgba(255, 100, 0, 0.28), 0 4px 14px rgba(0, 0, 0, 0.35);
   opacity: 0;
   transform: translateY(-14px) scale(0.86);
   transition: opacity 0.45s ease, transform 0.55s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
-.splash.is-logo .splash-icon {
+.splash.is-logo .splash-logo {
   opacity: 1;
   transform: translateY(0) scale(1);
+}
+
+.splash-icon,
+.splash-canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.splash-canvas {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.splash.is-spin .splash-canvas {
+  opacity: 1;
+}
+
+.splash.is-spin .splash-icon {
+  opacity: 0;
+}
+
+@media (max-height: 560px) {
+  .splash-logo {
+    width: clamp(140px, 38vh, 180px);
+    margin-bottom: 16px;
+  }
 }
 
 .splash-hello {

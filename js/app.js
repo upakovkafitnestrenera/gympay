@@ -82,7 +82,13 @@ import {
   playEventSaved,
   playEventDeleted,
   playSwipe,
+  unlockSounds,
 } from './sound.js';
+import {
+  SPLASH_SPIN_MS,
+  drawCoinFrame,
+  splashSpinAngle,
+} from './splash-coin.js';
 import {
   syncEnabled,
   pullSnapshot,
@@ -1874,6 +1880,8 @@ $('lockCode').addEventListener('input', () => {
 
 $('lockForm').addEventListener('submit', async (event) => {
   event.preventDefault();
+  // Отправка формы — пользовательский жест: разблокируем звуки для сплэша и приложения.
+  unlockSoundsOnce();
   if (!locked || checkingCode) return;
   const input = $('lockCode');
   const value = input.value;
@@ -2154,6 +2162,8 @@ const SPLASH_HIDE_AT = 6000;
 const SPLASH_FADE_MS = 450;
 
 let splashTimers = [];
+let splashRaf = 0;
+let splashLayers = null;
 
 function clearSplashTimers() {
   for (const id of splashTimers) clearTimeout(id);
@@ -2161,26 +2171,94 @@ function clearSplashTimers() {
 }
 
 function resetSplashClasses(splash) {
-  splash.classList.remove('is-hello', 'is-phrase', 'is-logo', 'is-hiding');
+  splash.classList.remove('is-hello', 'is-phrase', 'is-logo', 'is-spin', 'is-hiding');
+}
+
+function preloadSplashLayers() {
+  if (splashLayers) return;
+  const bg = new Image();
+  const coin = new Image();
+  const layers = { bg, coin, ready: false };
+  splashLayers = layers;
+  let pending = 2;
+  const done = () => {
+    pending -= 1;
+    if (pending === 0) layers.ready = true;
+  };
+  bg.onload = done;
+  bg.onerror = done;
+  coin.onload = done;
+  coin.onerror = done;
+  bg.src = 'icons/splash/bg.jpg';
+  coin.src = 'icons/splash/coin.png';
+}
+
+function splashLayersReady() {
+  return Boolean(
+    splashLayers
+      && splashLayers.ready
+      && splashLayers.bg.naturalWidth > 0
+      && splashLayers.coin.naturalWidth > 0,
+  );
+}
+
+function stopSplashSpin(splash) {
+  if (splashRaf) {
+    cancelAnimationFrame(splashRaf);
+    splashRaf = 0;
+  }
+  if (splash) splash.classList.remove('is-spin');
+}
+
+/**
+ * Запускает вращение монеты на канвасе сплэша: 4 оборота с замедлением.
+ * Если слои ещё не загрузились или включён prefers-reduced-motion — остаётся статичный логотип.
+ */
+function startSplashSpin(splash) {
+  if (!splashLayersReady()) return;
+  const canvas = $('splashCanvas');
+  if (!canvas || typeof canvas.getContext !== 'function') return;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  stopSplashSpin(splash);
+  const { bg, coin } = splashLayers;
+  const draw = (elapsed) => drawCoinFrame(ctx, bg, coin, splashSpinAngle(elapsed));
+  draw(0);
+  splash.classList.add('is-spin');
+  const started = performance.now();
+  const step = (now) => {
+    const elapsed = now - started;
+    if (elapsed >= SPLASH_SPIN_MS) {
+      splashRaf = 0;
+      splash.classList.remove('is-spin');
+      return;
+    }
+    draw(elapsed);
+    splashRaf = requestAnimationFrame(step);
+  };
+  splashRaf = requestAnimationFrame(step);
 }
 
 function stopSplash() {
   clearSplashTimers();
   const splash = $('splash');
   if (!splash) return;
+  stopSplashSpin(splash);
   resetSplashClasses(splash);
   splash.hidden = true;
 }
 
 /**
  * Сплэш не зависит от загрузки и всегда идёт полностью:
- * «Привет!» (0–2 с) → фраза (2–4 с) → логотип сверху (4–6 с) → затухание (6–6,45 с) → ТРЕНИРОВКИ.
+ * «Привет!» (0–2 с) → фраза (2–4 с) → логотип с вращением монеты (4–6 с) → затухание (6–6,45 с) → ТРЕНИРОВКИ.
  */
 function runSplash() {
   const splash = $('splash');
   if (!splash) return;
   clearSplashTimers();
+  stopSplashSpin(splash);
   resetSplashClasses(splash);
+  preloadSplashLayers();
   splash.hidden = false;
   void splash.offsetWidth; // сброс стилей перед запуском переходов
   splash.classList.add('is-hello');
@@ -2188,11 +2266,17 @@ function runSplash() {
   splashTimers.push(
     setTimeout(() => {
       splash.classList.add('is-logo');
+      // Звук монеты в начале вращения (best-effort: если браузер блокирует автозвук — тихо пропускаем).
+      playAdd();
+      const reduceMotion = typeof window.matchMedia === 'function'
+        && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (!reduceMotion) startSplashSpin(splash);
     }, SPLASH_LOGO_AT),
   );
   splashTimers.push(setTimeout(() => splash.classList.add('is-hiding'), SPLASH_HIDE_AT));
   splashTimers.push(
     setTimeout(() => {
+      stopSplashSpin(splash);
       resetSplashClasses(splash);
       splash.hidden = true;
       splashTimers = [];
@@ -2201,6 +2285,21 @@ function runSplash() {
 }
 
 /* ------------------------------ События ------------------------------ */
+
+// Best-effort разблокировка звука по первому касанию/нажатию в сессии:
+// после неё браузер разрешает звук монеты на сплэше и остальные звуки без задержки.
+let soundsUnlocked = false;
+function unlockSoundsOnce() {
+  if (soundsUnlocked) return;
+  soundsUnlocked = true;
+  unlockSounds();
+  window.removeEventListener('pointerdown', unlockSoundsOnce, true);
+  window.removeEventListener('keydown', unlockSoundsOnce, true);
+  window.removeEventListener('touchstart', unlockSoundsOnce, true);
+}
+window.addEventListener('pointerdown', unlockSoundsOnce, { capture: true, passive: true });
+window.addEventListener('keydown', unlockSoundsOnce, true);
+window.addEventListener('touchstart', unlockSoundsOnce, { capture: true, passive: true });
 
 $('themeToggle').addEventListener('click', () => {
   applyTheme(theme === 'dark' ? 'light' : 'dark');
