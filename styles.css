@@ -293,6 +293,8 @@ body.is-locked .bottom-nav {
   opacity: 0;
   transform: translateY(-14px) scale(0.86);
   transition: opacity 0.45s ease, transform 0.55s cubic-bezier(0.2, 0.8, 0.2, 1);
+  /* Невидимый логотип не должен перехватывать нажатия кнопки «ВОЙТИ» */
+  pointer-events: none;
 }
 
 .splash.is-logo .splash-logo {
