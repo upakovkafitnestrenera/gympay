@@ -65,6 +65,7 @@ import {
   ACCESS_OPEN,
   parseAccessList,
   findAccessStatus,
+  findAccessName,
   verifyAccessCode,
   normalizeCode,
   formatCode,
@@ -1857,7 +1858,7 @@ function enterApp({ firstLogin = false } = {}) {
   } else {
     syncPageGuides();
   }
-  runSplash();
+  runSplash({ name: findAccessName(deviceHash, accessCodes) });
   startSync();
 }
 
@@ -1939,7 +1940,12 @@ async function checkStoredAccess() {
     ensureAccessList();
     return;
   }
-  runSplash();
+  // Имя для приветствия: сразу из кэша access.json, затем обновится после загрузки списка.
+  if (!accessCodes.length) {
+    const cached = parseAccessList(loadAccessCache());
+    if (cached) accessCodes = cached.codes;
+  }
+  runSplash({ name: findAccessName(deviceHash, accessCodes) });
   const ok = await ensureAccessList();
   if (!ok) {
     showLock('Не удалось проверить доступ. Подключитесь к интернету и откройте приложение снова.');
@@ -1949,6 +1955,7 @@ async function checkStoredAccess() {
   if (status === ACCESS_OPEN) {
     const entry = accessCodes.find((c) => c.hash === deviceHash);
     if (entry) prepareSyncIdentity(entry.id);
+    updateSplashGreeting(findAccessName(deviceHash, accessCodes));
     hideLock();
     guideMode = false;
     if (pageFromHash() !== 'trainings' || location.hash !== '#trainings') {
@@ -2156,14 +2163,17 @@ function runSync(pullFirst = false) {
 
 /* ------------------------------ Сплэш ------------------------------ */
 
-const SPLASH_PHRASE_AT = 2000;
-const SPLASH_LOGO_AT = 4000;
-const SPLASH_HIDE_AT = 6000;
-const SPLASH_FADE_MS = 450;
+const SPLASH_PHRASE_AT = 700;       // фраза появляется после приветствия
+const SPLASH_BUTTON_AT = 1700;      // кнопка «ВОЙТИ» — через 1 секунду после фразы
+const SPLASH_TEXT_OUT_MS = 260;     // надписи исчезают перед появлением логотипа
+const SPLASH_FADE_MS = 450;         // плавное затухание после анимации
+const SPLASH_AFTER_SPIN_MS = 120;   // короткая пауза после остановки монеты
+const SPLASH_STATIC_LOGO_MS = 900;  // статичный логотип, если анимация недоступна
 
 let splashTimers = [];
 let splashRaf = 0;
 let splashLayers = null;
+let splashRunId = 0;
 
 function clearSplashTimers() {
   for (const id of splashTimers) clearTimeout(id);
@@ -2171,7 +2181,7 @@ function clearSplashTimers() {
 }
 
 function resetSplashClasses(splash) {
-  splash.classList.remove('is-hello', 'is-phrase', 'is-logo', 'is-spin', 'is-hiding');
+  splash.classList.remove('is-hello', 'is-phrase', 'is-enter', 'is-leaving', 'is-logo', 'is-spin', 'is-hiding');
 }
 
 function preloadSplashLayers() {
@@ -2210,16 +2220,41 @@ function stopSplashSpin(splash) {
   if (splash) splash.classList.remove('is-spin');
 }
 
+function splashGreetingText(name) {
+  const value = typeof name === 'string' ? name.trim() : '';
+  return value ? `Привет, ${value}!` : 'Привет!';
+}
+
+function splashReduceMotion() {
+  return typeof window.matchMedia === 'function'
+    && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+/** Плавно скрыть сплэш после логотипа — под ним уже готова страница приложения. */
+function finishSplash(splash, runId) {
+  if (splash.hidden || runId !== splashRunId || splash.classList.contains('is-hiding')) return;
+  stopSplashSpin(splash);
+  splash.classList.add('is-hiding');
+  splashTimers.push(setTimeout(() => {
+    if (runId !== splashRunId) return;
+    resetSplashClasses(splash);
+    splash.hidden = true;
+    const button = $('splashEnter');
+    if (button) button.disabled = true;
+    splashTimers = [];
+  }, SPLASH_FADE_MS));
+}
+
 /**
  * Запускает вращение монеты на канвасе сплэша: 4 оборота с замедлением.
- * Если слои ещё не загрузились или включён prefers-reduced-motion — остаётся статичный логотип.
+ * Возвращает true, если анимация запущена; по окончании вызывает onDone.
  */
-function startSplashSpin(splash) {
-  if (!splashLayersReady()) return;
+function startSplashSpin(splash, onDone, runId) {
+  if (!splashLayersReady()) return false;
   const canvas = $('splashCanvas');
-  if (!canvas || typeof canvas.getContext !== 'function') return;
+  if (!canvas || typeof canvas.getContext !== 'function') return false;
   const ctx = canvas.getContext('2d');
-  if (!ctx) return;
+  if (!ctx) return false;
   stopSplashSpin(splash);
   const { bg, coin } = splashLayers;
   const draw = (elapsed) => drawCoinFrame(ctx, bg, coin, splashSpinAngle(elapsed));
@@ -2227,61 +2262,107 @@ function startSplashSpin(splash) {
   splash.classList.add('is-spin');
   const started = performance.now();
   const step = (now) => {
+    if (runId !== splashRunId || splash.hidden) return;
     const elapsed = now - started;
     if (elapsed >= SPLASH_SPIN_MS) {
       splashRaf = 0;
       splash.classList.remove('is-spin');
+      if (typeof onDone === 'function') onDone();
       return;
     }
     draw(elapsed);
     splashRaf = requestAnimationFrame(step);
   };
   splashRaf = requestAnimationFrame(step);
+  return true;
+}
+
+/** Нажатие «ВОЙТИ»: надписи исчезают, затем монета вращается со звуком и сплэш затухает. */
+function startSplashLogo() {
+  const splash = $('splash');
+  if (!splash || splash.hidden) return;
+  if (!splash.classList.contains('is-enter') || splash.classList.contains('is-leaving') || splash.classList.contains('is-logo')) return;
+  // Клик — пользовательский жест: звук монеты запускаем сразу, чтобы браузер его не заблокировал.
+  unlockSoundsOnce();
+  playAdd();
+  const runId = splashRunId;
+  const button = $('splashEnter');
+  if (button) button.disabled = true;
+  splash.classList.add('is-leaving');
+  splashTimers.push(setTimeout(() => {
+    if (runId !== splashRunId || splash.hidden) return;
+    splash.classList.add('is-logo');
+    const afterLogo = () => {
+      if (runId !== splashRunId || splash.hidden) return;
+      splashTimers.push(setTimeout(() => finishSplash(splash, runId), SPLASH_AFTER_SPIN_MS));
+    };
+    let animated = false;
+    if (!splashReduceMotion()) {
+      try {
+        animated = startSplashSpin(splash, afterLogo, runId);
+      } catch {
+        stopSplashSpin(splash);
+        animated = false;
+      }
+    }
+    if (!animated) {
+      // Статичный логотип, если включён reduced motion или слои не успели загрузиться.
+      splashTimers.push(setTimeout(afterLogo, SPLASH_STATIC_LOGO_MS));
+    }
+  }, SPLASH_TEXT_OUT_MS));
 }
 
 function stopSplash() {
+  splashRunId += 1;
   clearSplashTimers();
   const splash = $('splash');
   if (!splash) return;
   stopSplashSpin(splash);
   resetSplashClasses(splash);
   splash.hidden = true;
+  const button = $('splashEnter');
+  if (button) button.disabled = true;
+}
+
+/** Обновить имя в приветствии, если access.json загрузился уже после старта сплэша. */
+function updateSplashGreeting(name) {
+  const splash = $('splash');
+  if (!splash || splash.hidden) return;
+  if (splash.classList.contains('is-logo') || splash.classList.contains('is-hiding')) return;
+  const hello = $('splashHello');
+  if (hello) hello.textContent = splashGreetingText(name);
 }
 
 /**
- * Сплэш не зависит от загрузки и всегда идёт полностью:
- * «Привет!» (0–2 с) → фраза (2–4 с) → логотип с вращением монеты (4–6 с) → затухание (6–6,45 с) → ТРЕНИРОВКИ.
+ * Сплэш: «Привет, Имя!» (центр на 1/4 высоты экрана) → фраза → через 1 с кнопка «ВОЙТИ» →
+ * по нажатию надписи исчезают, монета делает 4 оборота с замедлением и звуком →
+ * плавное затухание → страница приложения.
  */
-function runSplash() {
+function runSplash({ name = '' } = {}) {
   const splash = $('splash');
   if (!splash) return;
+  splashRunId += 1;
+  const runId = splashRunId;
   clearSplashTimers();
   stopSplashSpin(splash);
   resetSplashClasses(splash);
   preloadSplashLayers();
+  const hello = $('splashHello');
+  if (hello) hello.textContent = splashGreetingText(name);
+  const button = $('splashEnter');
+  if (button) button.disabled = true;
   splash.hidden = false;
   void splash.offsetWidth; // сброс стилей перед запуском переходов
   splash.classList.add('is-hello');
-  splashTimers.push(setTimeout(() => splash.classList.add('is-phrase'), SPLASH_PHRASE_AT));
-  splashTimers.push(
-    setTimeout(() => {
-      splash.classList.add('is-logo');
-      // Звук монеты в начале вращения (best-effort: если браузер блокирует автозвук — тихо пропускаем).
-      playAdd();
-      const reduceMotion = typeof window.matchMedia === 'function'
-        && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      if (!reduceMotion) startSplashSpin(splash);
-    }, SPLASH_LOGO_AT),
-  );
-  splashTimers.push(setTimeout(() => splash.classList.add('is-hiding'), SPLASH_HIDE_AT));
-  splashTimers.push(
-    setTimeout(() => {
-      stopSplashSpin(splash);
-      resetSplashClasses(splash);
-      splash.hidden = true;
-      splashTimers = [];
-    }, SPLASH_HIDE_AT + SPLASH_FADE_MS),
-  );
+  splashTimers.push(setTimeout(() => {
+    if (runId !== splashRunId) return;
+    splash.classList.add('is-phrase');
+  }, SPLASH_PHRASE_AT));
+  splashTimers.push(setTimeout(() => {
+    if (runId !== splashRunId) return;
+    splash.classList.add('is-enter');
+    if (button) button.disabled = false;
+  }, SPLASH_BUTTON_AT));
 }
 
 /* ------------------------------ События ------------------------------ */
@@ -2300,6 +2381,9 @@ function unlockSoundsOnce() {
 window.addEventListener('pointerdown', unlockSoundsOnce, { capture: true, passive: true });
 window.addEventListener('keydown', unlockSoundsOnce, true);
 window.addEventListener('touchstart', unlockSoundsOnce, { capture: true, passive: true });
+
+const splashEnterBtn = $('splashEnter');
+if (splashEnterBtn) splashEnterBtn.addEventListener('click', startSplashLogo);
 
 $('themeToggle').addEventListener('click', () => {
   applyTheme(theme === 'dark' ? 'light' : 'dark');

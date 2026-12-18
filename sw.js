@@ -1,7 +1,7 @@
 // Service worker: офлайн-кэш (network-first с фолбэком из кэша).
 // При изменении списка файлов обновить PRECACHE и VERSION.
 
-const VERSION = 'v13';
+const VERSION = 'v14';
 const CACHE_PREFIX = 'money-';
 const LEGACY_PREFIX = 'kirill-finance-';
 const CACHE = `${CACHE_PREFIX}${VERSION}`;

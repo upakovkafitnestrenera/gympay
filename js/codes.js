@@ -1,7 +1,9 @@
 // Коды доступа: нормализация ввода и проверка по списку из access.json.
-// В репозитории (access.json) хранятся только SHA-256 хэши кодов и статус open/block —
-// сами коды лежат в локальном файле КОДЫ.txt (он в .gitignore и в GitHub не попадает).
+// В репозитории (access.json) хранятся только SHA-256 хэши кодов, статус open/block
+// и (необязательно) имя для приветствия — без фамилий.
+// Сами коды лежат в локальном файле КОДЫ.txt (он в .gitignore и в GitHub не попадает).
 // Добавить коды: node tools/gen-codes.mjs [количество]
+// Перенести имена из КОДЫ.txt в access.json: node tools/sync-names.mjs
 
 import { sha256Hex } from './logic.js';
 
@@ -35,10 +37,21 @@ export function hashCode(normalizedCode) {
 }
 
 /**
+ * Имя для приветствия из заметки после «кому:» в КОДЫ.txt.
+ * Берём только первое слово (имя); фамилия и остальной текст отбрасываются.
+ */
+export function firstNameFromNote(note) {
+  const text = String(note ?? '').trim();
+  if (!text) return '';
+  const match = text.match(/[A-Za-zА-Яа-яЁё][A-Za-zА-Яа-яЁё-]*/u);
+  return match ? match[0].slice(0, 40) : '';
+}
+
+/**
  * Разбирает содержимое access.json (строку или уже объект).
- * Возвращает { codes: [{ id, hash, status }] } или null, если структура не подходит.
+ * Возвращает { codes: [{ id, hash, status, name? }] } или null, если структура не подходит.
  * Некорректные записи пропускаются; статус open — только при точном значении "open",
- * всё остальное считается блокировкой (block).
+ * всё остальное считается блокировкой (block). name — необязательное имя для приветствия.
  */
 export function parseAccessList(source) {
   let data = source;
@@ -62,7 +75,8 @@ export function parseAccessList(source) {
       typeof raw.status === 'string' && raw.status.trim().toLowerCase() === ACCESS_OPEN
         ? ACCESS_OPEN
         : ACCESS_BLOCK;
-    codes.push({ id, hash, status });
+    const name = typeof raw.name === 'string' ? raw.name.trim().replace(/\s+/g, ' ').slice(0, 40) : '';
+    codes.push(name ? { id, hash, status, name } : { id, hash, status });
   }
   return { codes };
 }
@@ -72,6 +86,13 @@ export function findAccessStatus(hash, codes = []) {
   if (typeof hash !== 'string') return null;
   const entry = codes.find((c) => c.hash === hash);
   return entry ? entry.status : null;
+}
+
+/** Имя для приветствия по хэшу кода ('' если имени нет). */
+export function findAccessName(hash, codes = []) {
+  if (typeof hash !== 'string') return '';
+  const entry = codes.find((c) => c.hash === hash);
+  return entry && typeof entry.name === 'string' ? entry.name : '';
 }
 
 /**

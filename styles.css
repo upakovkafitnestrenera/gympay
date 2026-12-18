@@ -23,6 +23,9 @@
   --grid: rgba(140, 160, 190, 0.16);
   --input-bg: rgba(9, 12, 18, 0.62);
   --shadow: 0 12px 34px rgba(0, 0, 0, 0.5);
+  --splash-btn-bg: rgba(232, 238, 250, 0.07);
+  --splash-btn-bg-active: rgba(232, 238, 250, 0.13);
+  --splash-btn-border: rgba(160, 180, 210, 0.14);
 
   --appbar-h: 48px;
   --appbar-total: calc(var(--appbar-h) + env(safe-area-inset-top, 0px));
@@ -54,6 +57,9 @@
   --grid: rgba(30, 50, 90, 0.12);
   --input-bg: rgba(255, 255, 255, 0.72);
   --shadow: 0 10px 28px rgba(16, 24, 40, 0.14);
+  --splash-btn-bg: rgba(20, 30, 50, 0.035);
+  --splash-btn-bg-active: rgba(20, 30, 50, 0.075);
+  --splash-btn-border: rgba(20, 30, 50, 0.11);
 }
 
 /* ============================ База ============================ */
@@ -233,7 +239,8 @@ body.is-locked .bottom-nav {
 
 /* ============================ Сплэш ============================ */
 
-/* 6,5 сек: «Привет!» (0–2 с) → фраза (2–4 с) → логотип сверху (4–6 с) → затухание (6–6,5 с). */
+/* Сплэш: «Привет, Имя!» на 1/4 высоты экрана → фраза → кнопка «ВОЙТИ» →
+   по нажатию логотип с вращением монеты → плавное затухание. */
 .splash {
   position: fixed;
   inset: 0;
@@ -254,11 +261,32 @@ body.is-locked .bottom-nav {
   pointer-events: none;
 }
 
+.splash-intro {
+  position: absolute;
+  top: 25%;
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 0 20px;
+  text-align: center;
+  transition: opacity 0.25s ease, transform 0.25s ease, visibility 0.25s ease;
+}
+
+.splash.is-leaving .splash-intro,
+.splash.is-logo .splash-intro,
+.splash.is-hiding .splash-intro {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateY(-8px);
+}
+
 .splash-logo {
   position: relative;
   width: clamp(156px, 50vw, 200px);
   aspect-ratio: 1;
-  margin-bottom: 26px;
   border-radius: 22.5%;
   overflow: hidden;
   box-shadow: 0 18px 50px rgba(255, 100, 0, 0.28), 0 4px 14px rgba(0, 0, 0, 0.35);
@@ -297,19 +325,18 @@ body.is-locked .bottom-nav {
 @media (max-height: 560px) {
   .splash-logo {
     width: clamp(140px, 38vh, 180px);
-    margin-bottom: 16px;
   }
 }
 
 .splash-hello {
-  margin-bottom: 12px;
-  padding: 0 20px;
-  font-size: 44px;
+  max-width: 100%;
+  font-size: clamp(26px, 7.6vw, 40px);
   font-weight: 800;
   letter-spacing: -0.02em;
-  line-height: 1.05;
+  line-height: 1.1;
   text-align: center;
   color: var(--text);
+  overflow-wrap: break-word;
   opacity: 0;
   transform: translateY(10px);
   transition: opacity 0.45s ease, transform 0.45s ease;
@@ -321,7 +348,7 @@ body.is-locked .bottom-nav {
 }
 
 .splash-phrase {
-  padding: 0 28px;
+  margin-top: 16px;
   font-size: 18px;
   font-weight: 500;
   line-height: 1.4;
@@ -335,6 +362,48 @@ body.is-locked .bottom-nav {
 .splash.is-phrase .splash-phrase {
   opacity: 1;
   transform: translateY(0);
+}
+
+/* Полупрозрачная кнопка «ВОЙТИ» с еле заметными границами */
+.splash-enter {
+  margin-top: 22px;
+  padding: 12px 38px;
+  min-height: 46px;
+  border: 1px solid var(--splash-btn-border);
+  border-radius: 999px;
+  background: var(--splash-btn-bg);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  cursor: pointer;
+  opacity: 0;
+  transform: translateY(8px);
+  pointer-events: none;
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  transition: opacity 0.45s ease, transform 0.45s ease, background-color 0.2s ease, border-color 0.2s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.splash.is-enter .splash-enter {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+
+.splash-enter:disabled {
+  cursor: default;
+}
+
+.splash-enter:not(:disabled):active {
+  background: var(--splash-btn-bg-active);
+}
+
+.splash-enter:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
 }
 
 /* ============================ Шапка ============================ */

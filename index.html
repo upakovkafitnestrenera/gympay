@@ -44,16 +44,19 @@
     <div class="lock-error" id="lockError" role="alert" hidden></div>
   </div>
 
-  <!-- Сплэш (6,5 сек, не зависит от загрузки):
-       «Привет!» → 2 сек → фраза → 2 сек → логотип с вращением монеты (4 оборота с замедлением) → 2 сек → переход в ТРЕНИРОВКИ.
-       Сначала показывается, только когда приложение разблокировано. -->
-  <div id="splash" class="splash" aria-hidden="true" hidden>
+  <!-- Сплэш: «Привет, Имя!» (на 1/4 высоты экрана) → фраза → через 1 сек кнопка «ВОЙТИ» →
+       по нажатию надписи исчезают, логотип с вращением монеты (4 оборота с замедлением) и звуком →
+       плавное затухание → страница приложения. Показывается, только когда приложение разблокировано. -->
+  <div id="splash" class="splash" hidden>
+    <div class="splash-intro">
+      <div class="splash-hello" id="splashHello">Привет!</div>
+      <div class="splash-phrase">Порядок в финансах<br>рождает свободу.</div>
+      <button class="splash-enter" id="splashEnter" type="button" disabled>ВОЙТИ</button>
+    </div>
     <div class="splash-logo">
       <img class="splash-icon" src="icons/icon-512.png" width="184" height="184" alt="">
       <canvas class="splash-canvas" id="splashCanvas" width="640" height="640" aria-hidden="true"></canvas>
     </div>
-    <div class="splash-hello">Привет!</div>
-    <div class="splash-phrase">Порядок в финансах<br>рождает свободу.</div>
   </div>
 
   <header class="appbar">

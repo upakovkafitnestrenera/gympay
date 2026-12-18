@@ -66,6 +66,8 @@ import {
   hashCode,
   parseAccessList,
   findAccessStatus,
+  findAccessName,
+  firstNameFromNote,
   verifyAccessCode,
 } from '../js/codes.js';
 
@@ -858,6 +860,30 @@ test('parseAccessList: формат access.json и устойчивость к �
     { id: 5, hash: h1, status: 'open' },
     { id: 2, hash: h2, status: 'block' },
   ]);
+
+  // Необязательное имя для приветствия: без фамилии, пустое не сохраняется
+  const withNames = parseAccessList({
+    codes: [
+      { id: 1, hash: h1, status: 'open', name: '  Александр  ' },
+      { id: 2, hash: h2, status: 'open', name: '   ' },
+      { id: 3, hash: sha256Hex('CODETHREE345'), status: 'open', name: 42 },
+    ],
+  });
+  assert.deepEqual(withNames.codes, [
+    { id: 1, hash: h1, status: 'open', name: 'Александр' },
+    { id: 2, hash: h2, status: 'open' },
+    { id: 3, hash: sha256Hex('CODETHREE345'), status: 'open' },
+  ]);
+});
+
+test('firstNameFromNote: имя для приветствия из заметки после «кому:»', () => {
+  assert.equal(firstNameFromNote('Александр'), 'Александр');
+  assert.equal(firstNameFromNote('Александр Иванов'), 'Александр');
+  assert.equal(firstNameFromNote('  Анна-Мария  Петрова '), 'Анна-Мария');
+  assert.equal(firstNameFromNote(''), '');
+  assert.equal(firstNameFromNote('   '), '');
+  assert.equal(firstNameFromNote('123'), '');
+  assert.equal(firstNameFromNote(null), '');
 });
 
 test('verifyAccessCode: ok / blocked / invalid / empty и русская раскладка', () => {
@@ -892,6 +918,15 @@ test('verifyAccessCode: ok / blocked / invalid / empty и русская рас�
   assert.equal(findAccessStatus(other, codes), ACCESS_BLOCK);
   assert.equal(findAccessStatus('f'.repeat(64), codes), null);
   assert.equal(findAccessStatus(null, codes), null);
+
+  const named = [
+    { id: 1, hash, status: ACCESS_OPEN, name: 'Александр' },
+    { id: 2, hash: other, status: ACCESS_BLOCK },
+  ];
+  assert.equal(findAccessName(hash, named), 'Александр');
+  assert.equal(findAccessName(other, named), '');
+  assert.equal(findAccessName('f'.repeat(64), named), '');
+  assert.equal(findAccessName(null, named), '');
 });
 
 test('access.json: 10 уникальных валидных хэшей, все open, приложение money', () => {

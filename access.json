@@ -5,17 +5,20 @@
     {
       "id": 1,
       "hash": "b95dfdd89fb2761b03e20e7b89e05d29e03e63bd8fff0d77f67229d9ffb4145e",
-      "status": "open"
+      "status": "open",
+      "name": "Александр"
     },
     {
       "id": 2,
       "hash": "d3da2c532ba27501c2dd840346df6c857b7fabe3450c6b6aebd70996bd9f0fc5",
-      "status": "open"
+      "status": "open",
+      "name": "Герман"
     },
     {
       "id": 3,
       "hash": "84d8e858e52d532354ca028cb50821d6a5c866f4b1a291b78aba9148ab7342ec",
-      "status": "open"
+      "status": "open",
+      "name": "Рауль"
     },
     {
       "id": 4,
