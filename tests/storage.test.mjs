@@ -26,17 +26,26 @@ function makeStorage() {
   };
 }
 
-test('normalizePayment: блок из block/kind, старые записи → block 1, updatedAt', () => {
+test('normalizePayment: формат из format/block/kind, старые записи → 1 тренировка, updatedAt', () => {
   const p1 = normalizePayment({ id: 'a', name: '  Костя ', amount: '5 000', block: 8, date: '2026-01-02', paid: true, createdAt: 5 });
-  assert.deepEqual(p1, { id: 'a', name: 'Костя', amount: 5000, block: 8, date: '2026-01-02', paid: true, createdAt: 5, updatedAt: 5 });
+  assert.deepEqual(p1, { id: 'a', name: 'Костя', amount: 5000, format: '8', block: 8, date: '2026-01-02', paid: true, createdAt: 5, updatedAt: 5 });
   const oldMonth = normalizePayment({ id: 'b', name: 'Старое', amount: 100, kind: 'month', date: '2026-01-01', paid: false });
   assert.equal(oldMonth.block, 1);
+  assert.equal(oldMonth.format, '1');
   assert.equal('kind' in oldMonth, false);
   assert.ok(oldMonth.updatedAt > 0);
+  const service = normalizePayment({ id: 's', name: 'Ведение', amount: 3000, format: '3m', block: 1, date: '2026-01-03', paid: true, createdAt: 6 });
+  assert.equal(service.format, '3m');
+  assert.equal(service.block, 1);
+  const year = normalizePayment({ id: 'y', name: 'Год', amount: 12000, format: '1y', date: '2026-01-04', paid: true, createdAt: 7 });
+  assert.equal(year.format, '1y');
+  assert.equal(year.block, 1);
   const stamped = normalizePayment({ id: 'c', name: 'X', amount: 10, block: 4, date: '2026-01-01', createdAt: 5, updatedAt: 99 });
   assert.equal(stamped.updatedAt, 99);
+  assert.equal(stamped.format, '4');
   const badBlock = normalizePayment({ id: 'c', name: 'X', amount: 10, block: 5, date: '2026-01-01' });
   assert.equal(badBlock.block, 1);
+  assert.equal(badBlock.format, '1');
   assert.equal(normalizePayment({ name: '', amount: 10, date: '2026-01-01' }), null);
   assert.equal(normalizePayment({ name: 'X', amount: 0, date: '2026-01-01' }), null);
   assert.equal(normalizePayment({ name: 'X', amount: 10, date: '2026-02-30' }), null);

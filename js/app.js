@@ -1,9 +1,15 @@
 // Gym&Pay — состояние, роутинг, рендер и обработка событий.
 
 import {
-  blockOf,
-  blockLabel,
   blockWord,
+  formatOf,
+  normalizeFormat,
+  formatLabel,
+  formatShortLabel,
+  isTrainingFormat,
+  formatBlock,
+  PAYMENT_FORMATS,
+  DEFAULT_FORMAT,
   todayStr,
   monthStartStr,
   monthEndStr,
@@ -127,7 +133,7 @@ let theme = loadTheme();
 let currentPage = 'trainings';
 let guideMode = false;
 let editId = null;
-let editBlock = 1;
+let editFormat = DEFAULT_FORMAT;
 let selectedTrainingId = null;
 let toastTimer = null;
 let deviceHash = loadDeviceCodeHash();
@@ -491,15 +497,17 @@ function trainingCard(info, completed) {
 function renderTrainings() {
   const list = $('trainingsList');
   list.replaceChildren();
+  // В ТРЕНИРОВКИ попадают только оплаты тренировочных форматов; ведение сюда не попадает.
+  const trainingPayments = payments.filter((p) => isTrainingFormat(p));
   const hint = $('trainingsHint');
-  if (hint) hint.hidden = payments.length === 0;
+  if (hint) hint.hidden = trainingPayments.length === 0;
 
-  if (!payments.length) {
-    list.append(emptyEl('Пока нет оплат. Добавьте оплату в разделе ОПЛАТЫ — здесь появится шкала тренировок.'));
+  if (!trainingPayments.length) {
+    list.append(emptyEl('Пока нет оплат тренировок. Добавьте оплату с форматом тренировки в разделе ОПЛАТЫ — здесь появится шкала тренировок.'));
     return;
   }
 
-  const infos = sortPaymentsNewest(payments).map((p) => contractOf(p, trainings));
+  const infos = sortPaymentsNewest(trainingPayments).map((p) => contractOf(p, trainings));
   const active = infos.filter((c) => !c.completed);
   const completed = infos.filter((c) => c.completed);
 
@@ -529,7 +537,7 @@ function removeMark(markId) {
 
 function handleCellTap(paymentId, idx) {
   const p = findPayment(paymentId);
-  if (!p) return;
+  if (!p || !isTrainingFormat(p)) return;
   const marks = marksOf(trainings, p.id);
 
   // Тап по заполненной ячейке: выбрать отметку; повторный тап по выбранной — снять.
@@ -565,7 +573,7 @@ function handleCellTap(paymentId, idx) {
 
 function handleUnmark(paymentId) {
   const p = findPayment(paymentId);
-  if (!p) return;
+  if (!p || !isTrainingFormat(p)) return;
   const marks = marksOf(trainings, p.id);
   if (!marks.length) return;
   const selected = marks.find((m) => m.id === selectedTrainingId);
@@ -580,7 +588,7 @@ function paymentRow(p) {
   row.className = 'pay-row cols';
   row.dataset.id = p.id;
 
-  // Редактирование открывается только нажатием на имя (кнопка с карандашом).
+  // Редактирование открывается нажатием на имя (без карандаша).
   const name = document.createElement('button');
   name.type = 'button';
   name.className = 'pay-name';
@@ -590,24 +598,17 @@ function paymentRow(p) {
   const nameText = document.createElement('span');
   nameText.className = 'pay-name-text';
   nameText.textContent = p.name;
-  const pencil = document.createElementNS(SVG_NS, 'svg');
-  pencil.setAttribute('class', 'pay-edit-ico');
-  pencil.setAttribute('viewBox', '0 0 24 24');
-  pencil.setAttribute('aria-hidden', 'true');
-  const pencilPath = document.createElementNS(SVG_NS, 'path');
-  pencilPath.setAttribute('d', 'M4 20h4l10.5-10.5-4-4L4 16v4ZM14.5 5.5l4 4');
-  pencil.append(pencilPath);
-  name.append(nameText, pencil);
+  name.append(nameText);
 
   const amount = document.createElement('span');
   amount.className = 'pay-amount';
   amount.textContent = formatAmount(p.amount);
   amount.title = formatAmount(p.amount);
 
-  const block = document.createElement('span');
-  block.className = 'pay-block';
-  block.textContent = String(p.block);
-  block.title = blockLabel(p.block);
+  const formatCell = document.createElement('span');
+  formatCell.className = 'pay-format';
+  formatCell.textContent = formatShortLabel(p);
+  formatCell.title = formatLabel(p);
 
   const date = document.createElement('span');
   date.className = 'pay-date';
@@ -622,7 +623,7 @@ function paymentRow(p) {
   coin.setAttribute('aria-label', p.paid ? 'Оплачено — снять отметку' : 'Не оплачено — отметить оплаченным');
   coin.append(createCheckIcon());
 
-  row.append(name, amount, block, date, coin);
+  row.append(name, amount, formatCell, date, coin);
   return row;
 }
 
@@ -646,7 +647,7 @@ function addPayment() {
   const name = nameInput.value.trim();
   const amount = parseAmount(amountInput.value);
   const date = dateInput.value;
-  const block = blockOf($('addBlock').value);
+  const format = normalizeFormat($('addFormat').value) || DEFAULT_FORMAT;
 
   if (!name) {
     toast('Введите имя оплаты', true);
@@ -669,7 +670,8 @@ function addPayment() {
     id: makeId(),
     name,
     amount,
-    block,
+    format,
+    block: formatBlock(format),
     date,
     paid: true,
     createdAt,
@@ -711,13 +713,15 @@ function amountToInput(n) {
   return String(n).replace('.', ',');
 }
 
-function syncEditBlock() {
-  for (const btn of dialog.querySelectorAll('.seg-btn')) {
-    const active = Number(btn.dataset.block) === editBlock;
-    btn.classList.toggle('active', active);
-    btn.setAttribute('aria-pressed', String(active));
+function fillFormatSelect(select) {
+  if (!select) return;
+  select.replaceChildren();
+  for (const f of PAYMENT_FORMATS) {
+    const option = document.createElement('option');
+    option.value = f.id;
+    option.textContent = f.label;
+    select.append(option);
   }
-  $('editBlockHint').textContent = blockLabel(editBlock);
 }
 
 function showEditError(message) {
@@ -733,11 +737,11 @@ function closeEdit() {
 
 function openEdit(p) {
   editId = p.id;
-  editBlock = p.block;
+  editFormat = formatOf(p);
   $('editName').value = p.name;
   $('editAmount').value = amountToInput(p.amount);
   setDateValue('editDate', p.date);
-  syncEditBlock();
+  $('editFormat').value = editFormat;
   showEditError('');
   document.body.classList.add('modal-open');
   if (!dialog.open) dialog.showModal();
@@ -753,7 +757,8 @@ $('editForm').addEventListener('submit', (event) => {
   const name = $('editName').value.trim();
   const amount = parseAmount($('editAmount').value);
   const date = $('editDate').value;
-  const block = blockOf(editBlock);
+  const format = normalizeFormat($('editFormat').value) || editFormat || DEFAULT_FORMAT;
+  const block = formatBlock(format);
 
   if (!name) {
     showEditError('Введите имя оплаты');
@@ -770,15 +775,22 @@ $('editForm').addEventListener('submit', (event) => {
     return;
   }
   const marked = trainings.filter((t) => t.paymentId === p.id).length;
-  if (block < marked) {
+  if (!isTrainingFormat(format) && marked > 0) {
     showEditError(
-      `Уже отмечено тренировок: ${marked}. Блок не может быть меньше — сначала снимите лишние отметки в ТРЕНИРОВКАХ.`,
+      `По оплате уже отмечено тренировок: ${marked}. Ведение не отмечается тренировками — сначала снимите отметки в ТРЕНИРОВКАХ.`,
+    );
+    return;
+  }
+  if (isTrainingFormat(format) && block < marked) {
+    showEditError(
+      `Уже отмечено тренировок: ${marked}. Формат не может быть меньше — сначала снимите лишние отметки в ТРЕНИРОВКАХ.`,
     );
     return;
   }
 
   p.name = name;
   p.amount = amount;
+  p.format = format;
   p.block = block;
   p.date = date;
   p.updatedAt = nextUpdatedAt();
@@ -812,13 +824,6 @@ $('editDelete').addEventListener('click', () => {
 });
 
 $('editCancel').addEventListener('click', closeEdit);
-
-for (const btn of dialog.querySelectorAll('.seg-btn')) {
-  btn.addEventListener('click', () => {
-    editBlock = blockOf(btn.dataset.block);
-    syncEditBlock();
-  });
-}
 
 dialog.addEventListener('click', (event) => {
   if (event.target === dialog) closeEdit();
@@ -1502,25 +1507,25 @@ function renderContractsSummary() {
   $('contractPaidTotal').textContent = formatAmount(data.paidTotal);
   $('contractUnpaidTotal').textContent = formatAmount(data.unpaidTotal);
 
-  const blocksEl = $('contractBlocks');
-  blocksEl.replaceChildren();
-  if (!data.blocks.length) {
+  const formatsEl = $('contractBlocks');
+  formatsEl.replaceChildren();
+  if (!data.formats.length) {
     const none = document.createElement('div');
     none.className = 'summary-empty';
-    none.textContent = 'Оплаченных блоков за период нет';
-    blocksEl.append(none);
+    none.textContent = 'Оплаченных форматов за период нет';
+    formatsEl.append(none);
   } else {
-    for (const b of data.blocks) {
+    for (const f of data.formats) {
       const row = document.createElement('div');
       row.className = 'summary-row';
       const label = document.createElement('span');
       label.className = 'summary-row-label';
-      label.textContent = blockLabel(b.block);
+      label.textContent = f.label;
       const value = document.createElement('span');
       value.className = 'summary-row-value';
-      value.textContent = formatAmount(b.amount);
+      value.textContent = formatAmount(f.amount);
       row.append(label, value);
-      blocksEl.append(row);
+      formatsEl.append(row);
     }
   }
 
@@ -1641,7 +1646,7 @@ function contractPaymentRow(info, open) {
 
   const line = document.createElement('span');
   line.className = `contract-payment-line${p.paid ? '' : ' is-unpaid'}`;
-  line.textContent = `${p.paid ? 'оплачено' : 'не оплачено'} ${formatDateShort(p.date)} — ${blockLabel(p.block)}`;
+  line.textContent = `${p.paid ? 'оплачено' : 'не оплачено'} ${formatDateShort(p.date)} — ${formatLabel(p)}`;
 
   const chevron = document.createElementNS(SVG_NS, 'svg');
   chevron.setAttribute('class', 'contract-chevron');
@@ -1669,7 +1674,9 @@ function contractPaymentRow(info, open) {
     } else {
       const none = document.createElement('div');
       none.className = 'contract-empty';
-      none.textContent = 'тренировок пока нет';
+      none.textContent = isTrainingFormat(p)
+        ? 'тренировок пока нет'
+        : 'ведение — без отметок тренировок';
       body.append(none);
     }
     item.append(body);
@@ -2473,6 +2480,8 @@ document.addEventListener('visibilitychange', () => {
 function init() {
   applyTheme(theme, false);
   initDateFields();
+  fillFormatSelect($('addFormat'));
+  fillFormatSelect($('editFormat'));
 
   const now = new Date();
   const today = todayStr(now);

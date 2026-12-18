@@ -4,6 +4,7 @@
 // РАСПИСАНИЕ (события) на сервер не отправляется. Приложение остаётся работоспособным офлайн.
 
 import { normalizePayment, normalizeTraining, normalizeTombstone } from './storage.js';
+import { isTrainingFormat } from './logic.js';
 import { SYNC_URL } from './config.js';
 
 const REQUEST_TIMEOUT_MS = 20000;
@@ -20,7 +21,7 @@ function canonicalRecord(rec) {
   if (rec.paymentId !== undefined && rec.name === undefined) {
     return `1|${rec.id}|${rec.updatedAt || 0}|${rec.paymentId}|${rec.date}|${rec.createdAt || 0}`;
   }
-  return `1|${rec.id}|${rec.updatedAt || 0}|${rec.name}|${rec.amount}|${rec.block}|${rec.date}|${rec.paid}|${rec.createdAt || 0}`;
+  return `1|${rec.id}|${rec.updatedAt || 0}|${rec.name}|${rec.amount}|${rec.format || rec.block}|${rec.block}|${rec.date}|${rec.paid}|${rec.createdAt || 0}`;
 }
 
 export function syncRecordEqual(a, b) {
@@ -56,8 +57,9 @@ export function normalizeSyncPayments(raw) {
 /** Нормализует массив отметок тренировок (активные и надгробия). Сироты отбрасываются. */
 export function normalizeSyncTrainings(raw, payments) {
   if (!Array.isArray(raw)) return null;
+  // Отметки тренировок допустимы только для тренировочных форматов (не для ведения).
   const activePayIds = new Set(
-    (payments || []).filter((p) => p && !p.deleted).map((p) => p.id),
+    (payments || []).filter((p) => p && !p.deleted && isTrainingFormat(p)).map((p) => p.id),
   );
   const out = [];
   const ids = new Set();

@@ -2,7 +2,9 @@
 // Ключи приложения — с префиксом money.; старые ключи kirill-finance.* один раз переносятся.
 
 import {
-  blockOf,
+  formatOf,
+  formatBlock,
+  isTrainingFormat,
   isValidDateStr,
   parseAmount,
   normalizeScheduleSettings,
@@ -68,7 +70,8 @@ function stampOf(raw, fallback) {
 
 /**
  * Приводит оплату к каноническому виду; возвращает null, если запись невалидна.
- * Старые записи с kind ('разовая' / 'месяц') получают block = 1.
+ * Формат: тренировки ('1','2','4','8','10','12','24') и ведение ('1m','3m','6m','1y').
+ * Старые записи с kind ('разовая' / 'месяц') и без format получают формат '1'.
  */
 export function normalizePayment(raw) {
   if (!raw || typeof raw !== 'object') return null;
@@ -78,11 +81,13 @@ export function normalizePayment(raw) {
   if (amount === null) return null;
   if (!isValidDateStr(raw.date)) return null;
   const createdAt = Number.isFinite(raw.createdAt) ? raw.createdAt : Date.now();
+  const format = formatOf(raw);
   return {
     id: typeof raw.id === 'string' && raw.id ? raw.id : makeId(),
     name,
     amount,
-    block: blockOf(raw.block !== undefined ? raw.block : raw.kind),
+    format,
+    block: formatBlock(format),
     date: raw.date,
     paid: raw.paid === true,
     createdAt,
@@ -183,13 +188,15 @@ export function loadData() {
     paymentIds.add(p.id);
     payments.push(p);
   }
+  const payById = new Map(payments.map((p) => [p.id, p]));
   const trainList = parsed && Array.isArray(parsed.trainings) ? parsed.trainings : [];
   const trainings = [];
   const markIds = new Set();
   for (const raw of trainList) {
     const t = normalizeTraining(raw);
     if (!t) continue;
-    if (!paymentIds.has(t.paymentId)) continue;
+    const pay = payById.get(t.paymentId);
+    if (!pay || !isTrainingFormat(pay)) continue;
     if (markIds.has(t.id)) t.id = makeId();
     markIds.add(t.id);
     trainings.push(t);

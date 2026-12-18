@@ -9,6 +9,14 @@ import {
   blockOf,
   blockWord,
   blockLabel,
+  PAYMENT_FORMATS,
+  normalizeFormat,
+  formatOf,
+  formatLabel,
+  formatShortLabel,
+  isServiceFormat,
+  isTrainingFormat,
+  formatBlock,
   parseAmount,
   formatAmount,
   formatCompact,
@@ -98,12 +106,13 @@ function mark(over = {}) {
 
 /* ----------------------------- Блоки ----------------------------- */
 
-test('normalizeBlock: размеры блока 1/4/8/10/12/24 и старые значения', () => {
-  assert.deepEqual(BLOCK_SIZES, [1, 4, 8, 10, 12, 24]);
+test('normalizeBlock: размеры блока 1/2/4/8/10/12/24 и старые значения', () => {
+  assert.deepEqual(BLOCK_SIZES, [1, 2, 4, 8, 10, 12, 24]);
   for (const n of BLOCK_SIZES) {
     assert.equal(normalizeBlock(n), n);
     assert.equal(normalizeBlock(String(n)), n);
   }
+  assert.equal(normalizeBlock('2 тренировки'), 2);
   assert.equal(normalizeBlock('4 тренировки'), 4);
   assert.equal(normalizeBlock(' 24 тренировки '), 24);
   assert.equal(normalizeBlock('разовая'), 1);
@@ -111,11 +120,57 @@ test('normalizeBlock: размеры блока 1/4/8/10/12/24 и старые �
   assert.equal(normalizeBlock('once'), 1);
   assert.equal(normalizeBlock('month'), 1);
   assert.equal(normalizeBlock(5), null);
+  assert.equal(normalizeBlock(3), null);
   assert.equal(normalizeBlock(0), null);
   assert.equal(normalizeBlock(''), null);
   assert.equal(normalizeBlock(null), null);
   assert.equal(normalizeBlock(8.7), 8);
   assert.equal(blockOf('что-то'), 1);
+});
+
+test('Форматы оплат: тренировки и ведение, подписи и разбор значений', () => {
+  assert.deepEqual(
+    PAYMENT_FORMATS.map((f) => f.id),
+    ['1', '2', '4', '8', '10', '12', '24', '1m', '3m', '6m', '1y'],
+  );
+  assert.deepEqual(
+    PAYMENT_FORMATS.map((f) => f.label),
+    [
+      '1 тренировка', '2 тренировки', '4 тренировки', '8 тренировок', '10 тренировок',
+      '12 тренировок', '24 тренировки', '1 месяц ведения', '3 месяца ведения',
+      '6 месяцев ведения', '1 год ведения',
+    ],
+  );
+  assert.equal(normalizeFormat(4), '4');
+  assert.equal(normalizeFormat('2'), '2');
+  assert.equal(normalizeFormat('4 тренировки'), '4');
+  assert.equal(normalizeFormat('1 месяц ведения'), '1m');
+  assert.equal(normalizeFormat('3 месяца ведения'), '3m');
+  assert.equal(normalizeFormat('6 месяцев ведения'), '6m');
+  assert.equal(normalizeFormat('1 год ведения'), '1y');
+  assert.equal(normalizeFormat('6 мес. ведения'), '6m');
+  assert.equal(normalizeFormat('разовая'), '1');
+  assert.equal(normalizeFormat('month'), '1');
+  assert.equal(normalizeFormat('5'), null);
+  assert.equal(normalizeFormat(''), null);
+  assert.equal(normalizeFormat(null), null);
+
+  // Старые записи без format берут его из block, новые — из format
+  assert.equal(formatOf({ block: 4 }), '4');
+  assert.equal(formatOf({ format: '3m', block: 1 }), '3m');
+  assert.equal(formatOf({ block: 2 }), '2');
+  assert.equal(formatOf({}), '1');
+  assert.equal(formatLabel('4'), '4 тренировки');
+  assert.equal(formatLabel('1m'), '1 месяц ведения');
+  assert.equal(formatShortLabel('8'), '8');
+  assert.equal(formatShortLabel('3m'), '3 мес.');
+  assert.equal(formatShortLabel('1y'), '1 год');
+  assert.equal(isServiceFormat('1m'), true);
+  assert.equal(isServiceFormat('4'), false);
+  assert.equal(isTrainingFormat({ format: '6m', block: 1 }), false);
+  assert.equal(isTrainingFormat({ block: 2 }), true);
+  assert.equal(formatBlock('4'), 4);
+  assert.equal(formatBlock('1m'), 1);
 });
 
 test('blockWord / blockLabel: правильные формы слова «тренировка»', () => {
@@ -321,6 +376,18 @@ test('contractOf: шкала, остаток и завершённость бл�
   assert.equal(c1.remaining, 3);
   assert.equal(c1.completed, false);
   assert.deepEqual(c1.marks.map((m) => m.id), ['a']);
+  assert.equal(c1.training, true);
+
+  // Ведение: отметки тренировок не учитываются и не показываются
+  const service = contractOf(
+    pay({ id: 'p4', format: '1m', block: 1 }),
+    [mark({ id: 's1', paymentId: 'p4', date: '2026-01-04' })],
+  );
+  assert.equal(service.training, false);
+  assert.equal(service.total, 0);
+  assert.equal(service.done, 0);
+  assert.equal(service.completed, false);
+  assert.deepEqual(service.marks, []);
 
   const full = [10, 20, 30, 40].map((t, i) => mark({ id: 'm' + i, paymentId: 'p1', createdAt: t, date: '2026-01-0' + (4 + i) }));
   const c2 = contractOf(p, full);
@@ -334,8 +401,8 @@ test('contractOf: шкала, остаток и завершённость бл�
   assert.equal(one.completed, false);
 });
 
-test('reconcileTrainings: убирает сирот, дубли id и некорректные даты', () => {
-  const payments = [pay({ id: 'p1' }), pay({ id: 'p2' })];
+test('reconcileTrainings: убирает сирот, дубли id, некорректные даты и отметки ведения', () => {
+  const payments = [pay({ id: 'p1' }), pay({ id: 'p2' }), pay({ id: 's1', format: '3m', block: 1 })];
   const trainings = [
     mark({ id: 'a', paymentId: 'p1', date: '2026-01-11' }),
     mark({ id: 'a', paymentId: 'p2', date: '2026-01-12' }), // дубль id
@@ -343,6 +410,7 @@ test('reconcileTrainings: убирает сирот, дубли id и некор
     mark({ id: 'c', paymentId: 'p2', date: '2026-02-30' }), // плохая дата
     mark({ id: '', paymentId: 'p2', date: '2026-01-12' }), // без id
     mark({ id: 'd', paymentId: 'p2', date: '2026-01-13', createdAt: 50 }),
+    mark({ id: 'e', paymentId: 's1', date: '2026-01-14' }), // ведение — не тренировка
     null,
   ];
   const out = reconcileTrainings(trainings, payments);
@@ -413,11 +481,11 @@ test('computeContractSummary: итоги, разбивка по блокам т�
   assert.equal(res.unpaidTotal, 3700);
   assert.equal(res.paidCents, 800050);
   assert.equal(res.unpaidCents, 370000);
-  // Только оплаченные и только ненулевые строки, в порядке BLOCK_SIZES.
-  assert.deepEqual(res.blocks, [
-    { block: 1, amount: 2000, cents: 200000, count: 1 },
-    { block: 4, amount: 1000.5, cents: 100050, count: 1 },
-    { block: 8, amount: 5000, cents: 500000, count: 1 },
+  // Только оплаченные и только ненулевые строки, в порядке форматов.
+  assert.deepEqual(res.formats, [
+    { format: '1', label: '1 тренировка', amount: 2000, cents: 200000, count: 1 },
+    { format: '4', label: '4 тренировки', amount: 1000.5, cents: 100050, count: 1 },
+    { format: '8', label: '8 тренировок', amount: 5000, cents: 500000, count: 1 },
   ]);
   assert.deepEqual(res.names, [
     { name: 'Дима', paid: 0, unpaid: 700, paidCents: 0, unpaidCents: 70000 },
@@ -434,17 +502,40 @@ test('computeContractSummary: итоги, разбивка по блокам т�
   assert.equal(onlyUnpaid.hasData, true);
   assert.equal(onlyUnpaid.paidTotal, 0);
   assert.equal(onlyUnpaid.unpaidTotal, 500);
-  assert.deepEqual(onlyUnpaid.blocks, []);
+  assert.deepEqual(onlyUnpaid.formats, []);
   assert.deepEqual(onlyUnpaid.names, [
     { name: 'Тест', paid: 0, unpaid: 500, paidCents: 0, unpaidCents: 50000 },
   ]);
 
   const empty = computeContractSummary(payments, '2024-01', '2024-02');
   assert.equal(empty.hasData, false);
-  assert.deepEqual(empty.blocks, []);
+  assert.deepEqual(empty.formats, []);
   assert.deepEqual(empty.names, []);
   assert.equal(computeContractSummary(payments, '2026-05', '2026-01').hasData, false);
   assert.equal(computeContractSummary([], '2026-01', '2026-01').hasData, false);
+});
+
+test('computeContractSummary: ведение входит в сводку по форматам, именам и «Оплачено всего»', () => {
+  const payments = [
+    pay({ id: 'p1', name: 'Костя', amount: 5000, format: '8', block: 8, date: '2026-01-05', paid: true }),
+    pay({ id: 'p2', name: 'Миша', amount: 4000, format: '1m', block: 1, date: '2026-01-10', paid: true }),
+    pay({ id: 'p3', name: 'Костя', amount: 9000, format: '1y', block: 1, date: '2026-01-12', paid: false }),
+    pay({ id: 'p4', name: 'Герман', amount: 6000, format: '3m', block: 1, date: '2026-01-15', paid: true }),
+  ];
+  const res = computeContractSummary(payments, '2026-01', '2026-01');
+  assert.equal(res.count, 4);
+  assert.equal(res.paidTotal, 15000);
+  assert.equal(res.unpaidTotal, 9000);
+  assert.deepEqual(res.formats, [
+    { format: '8', label: '8 тренировок', amount: 5000, cents: 500000, count: 1 },
+    { format: '1m', label: '1 месяц ведения', amount: 4000, cents: 400000, count: 1 },
+    { format: '3m', label: '3 месяца ведения', amount: 6000, cents: 600000, count: 1 },
+  ]);
+  assert.deepEqual(res.names.map((n) => [n.name, n.paid, n.unpaid]), [
+    ['Герман', 6000, 0],
+    ['Костя', 5000, 9000],
+    ['Миша', 4000, 0],
+  ]);
 });
 
 /* --------------------------- РАСПИСАНИЕ --------------------------- */
@@ -616,6 +707,7 @@ test('computeTrainingsByDates: группировка по датам, пери�
     pay({ id: 'p1', name: 'Костя', date: '2026-01-02', block: 4 }),
     pay({ id: 'p2', name: 'Миша', date: '2026-01-03', block: 8 }),
     pay({ id: 'p3', name: 'Дима', date: '2026-01-01', block: 1 }),
+    pay({ id: 's1', name: 'Ведение', date: '2026-01-01', format: '1m', block: 1 }),
   ];
   const trainings = [
     mark({ paymentId: 'p2', date: '2026-01-04', createdAt: 1 }),
@@ -625,6 +717,7 @@ test('computeTrainingsByDates: группировка по датам, пери�
     mark({ paymentId: 'p3', date: '2026-02-01', createdAt: 5 }),
     mark({ paymentId: 'p1', date: '2026-03-01', createdAt: 6 }),
     mark({ paymentId: 'нет', date: '2026-01-05', createdAt: 7 }),
+    mark({ paymentId: 's1', date: '2026-01-07', createdAt: 8 }), // ведение не считается тренировкой
   ];
   const res = computeTrainingsByDates(trainings, payments, '2026-01', '2026-02');
   assert.equal(res.hasData, true);
@@ -672,7 +765,7 @@ test('makeBackup / parseBackup: оплаты, отметки и события �
   const text = makeBackup(payments, trainings, events, new Date('2026-12-17T10:00:00Z'));
   const parsed = parseBackup(text);
   assert.deepEqual(parsed, {
-    payments: payments.map((p) => ({ ...p, updatedAt: p.createdAt })),
+    payments: payments.map((p) => ({ ...p, format: String(p.block), updatedAt: p.createdAt })),
     trainings: trainings.map((t) => ({ ...t, updatedAt: t.createdAt })),
     events: events.map((e) => ({ ...e, updatedAt: e.createdAt })),
   });
@@ -730,6 +823,26 @@ test('parseBackup: старые файлы Money и kirill-finance, «месяц
   const arr = parseBackup(JSON.stringify([{ name: 'X', amount: 1, date: '2026-01-01' }]));
   assert.equal(arr.payments.length, 1);
   assert.equal(arr.payments[0].block, 1);
+  assert.equal(arr.payments[0].format, '1');
+});
+
+test('parseBackup: формат ведения сохраняется, отметки у ведения отбрасываются', () => {
+  const payments = [
+    pay({ id: 's1', name: 'Ведение', amount: 3000, format: '3m', block: 1, date: '2026-01-10', paid: true, createdAt: 10 }),
+    pay({ id: 's2', name: 'Год', amount: 12000, format: '1y', block: 1, date: '2026-01-11', paid: false, createdAt: 11 }),
+  ];
+  const parsed = parseBackup(JSON.stringify({
+    payments,
+    trainings: [
+      { id: 't1', paymentId: 's1', date: '2026-01-12', createdAt: 1 },
+      { id: 't2', paymentId: 's2', date: '2026-01-13', createdAt: 2 },
+    ],
+  }));
+  assert.deepEqual(parsed.payments.map((p) => [p.id, p.format, p.block]), [
+    ['s1', '3m', 1],
+    ['s2', '1y', 1],
+  ]);
+  assert.deepEqual(parsed.trainings, []);
 });
 
 test('parseBackup: ошибки, нормализация и фильтрация отметок', () => {
@@ -760,6 +873,7 @@ test('parseBackup: ошибки, нормализация и фильтраци�
     id: 'p1',
     name: 'Ок',
     amount: 1000.5,
+    format: '10',
     block: 10,
     date: '2026-01-01',
     paid: true,
@@ -767,6 +881,7 @@ test('parseBackup: ошибки, нормализация и фильтраци�
     updatedAt: 0,
   });
   assert.equal(parsed.payments[1].block, 1);
+  assert.equal(parsed.payments[1].format, '1');
   assert.equal(parsed.payments[1].paid, false);
   assert.deepEqual(parsed.trainings.map((t) => t.id), ['t1', 't4']);
   assert.equal(parsed.trainings[0].date, '2026-01-02');

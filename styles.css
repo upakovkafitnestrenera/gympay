@@ -514,14 +514,14 @@ main {
 
 .cols {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 62px 40px 86px 28px;
-  column-gap: 5px;
+  grid-template-columns: minmax(0, 1fr) 62px 52px 76px 28px;
+  column-gap: 4px;
   align-items: center;
 }
 
 @media (min-width: 420px) {
   .cols {
-    grid-template-columns: minmax(0, 1fr) 88px 56px 124px 34px;
+    grid-template-columns: minmax(0, 1fr) 88px 76px 112px 34px;
     column-gap: 8px;
   }
 }
@@ -539,33 +539,64 @@ main {
   transition: background-color 0.25s ease;
 }
 
-.table-head {
-  padding: 0 0 5px;
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-
 /* Все надписи шапок списков — по центру */
-.table-head > span,
 .list-head > span {
   text-align: center;
 }
 
-.coin-ico {
-  width: 17px;
-  height: 17px;
-  fill: none;
-  stroke: var(--accent);
-  stroke-width: 1.9;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
 .add-form {
   margin-top: 1px;
+}
+
+/* Ввод оплаты: две строки полей (имя/сумма, формат/дата) и монетка справа на две строки */
+.add-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 46px;
+  grid-template-rows: 36px 36px;
+  gap: 6px;
+  align-items: center;
+}
+
+.add-name {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.add-amount {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.add-format {
+  grid-column: 1;
+  grid-row: 2;
+}
+
+.add-date {
+  grid-column: 2;
+  grid-row: 2;
+}
+
+.add-form .add-format .block-select {
+  height: 36px;
+  padding: 0 14px 0 6px;
+  background-color: var(--input-bg);
+  font-size: 10.5px;
+  font-weight: 600;
+  text-align: left;
+  text-align-last: left;
+  text-overflow: ellipsis;
+}
+
+.add-form .add-format .block-caret {
+  right: 4px;
+}
+
+@media (min-width: 420px) {
+  .add-form .add-format .block-select {
+    padding-left: 9px;
+    font-size: 12px;
+  }
 }
 
 .inp {
@@ -706,31 +737,38 @@ main {
 }
 
 .add-btn {
-  display: grid;
-  place-items: center;
+  grid-column: 3;
+  grid-row: 1 / span 2;
+  align-self: center;
   justify-self: center;
-  width: 28px;
-  height: 28px;
+  display: block;
+  width: 46px;
+  height: 46px;
   padding: 0;
   border: none;
   border-radius: 50%;
-  background: var(--accent);
-  color: var(--accent-contrast);
-  transition: transform 0.12s ease, background-color 0.15s ease;
+  background: transparent;
+  cursor: pointer;
+  transition: transform 0.12s ease;
+  -webkit-tap-highlight-color: transparent;
 }
 
-.add-btn svg {
-  width: 18px;
-  height: 18px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2.6;
-  stroke-linecap: round;
+.add-btn img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  filter: drop-shadow(0 3px 8px rgba(0, 0, 0, 0.35));
+  pointer-events: none;
 }
 
 .add-btn:active {
   transform: scale(0.9);
-  background: var(--accent-hover);
+}
+
+.add-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .pay-row {
@@ -761,18 +799,6 @@ main {
   white-space: nowrap;
 }
 
-.pay-edit-ico {
-  flex: none;
-  width: 13px;
-  height: 13px;
-  fill: none;
-  stroke: var(--muted);
-  stroke-width: 1.8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  transition: stroke 0.15s ease;
-}
-
 .pay-name:active .pay-name-text,
 .pay-name:focus-visible .pay-name-text {
   color: var(--accent);
@@ -780,12 +806,6 @@ main {
 
 .pay-name:focus-visible {
   box-shadow: 0 0 0 2px var(--accent-soft);
-}
-
-@media (hover: hover) {
-  .pay-name:hover .pay-edit-ico {
-    stroke: var(--accent);
-  }
 }
 
 .pay-amount {
@@ -798,10 +818,10 @@ main {
   white-space: nowrap;
 }
 
-.pay-block {
+.pay-format {
   overflow: hidden;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   text-align: center;
@@ -1806,10 +1826,21 @@ button.cell:active {
   color: var(--accent-contrast);
 }
 
-.segmented-blocks .seg-btn {
-  padding: 0 2px;
-  font-variant-numeric: tabular-nums;
-  font-weight: 700;
+.format-select-edit {
+  height: 42px;
+  padding: 0 32px 0 10px;
+  background-color: var(--input-bg);
+  font-size: 15px;
+  font-weight: 600;
+  text-align: left;
+  text-align-last: left;
+}
+
+.form-field .format-select-edit + .block-caret {
+  right: 12px;
+  width: 9px;
+  height: 6px;
+  margin-top: -3px;
 }
 
 .form-hint {

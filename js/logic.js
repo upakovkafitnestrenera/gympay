@@ -1,8 +1,8 @@
-// Чистые функции без DOM: даты, суммы, блоки тренировок, агрегация, резервные копии.
+// Чистые функции без DOM: даты, суммы, форматы оплат, агрегация, резервные копии.
 // Используются и приложением, и тестами (node --test).
 
-/** Размеры блока в тренировках. 1 — разовая тренировка. */
-export const BLOCK_SIZES = [1, 4, 8, 10, 12, 24];
+/** Размеры блока тренировок (число тренировок). 1 — разовая тренировка. */
+export const BLOCK_SIZES = [1, 2, 4, 8, 10, 12, 24];
 export const DEFAULT_BLOCK = 1;
 
 /** Приводит значение блока (число, строка, старый kind) к числу тренировок или null. */
@@ -40,6 +40,86 @@ export function blockWord(n) {
 export function blockLabel(n) {
   const b = blockOf(n);
   return `${b} ${blockWord(b)}`;
+}
+
+/* ---------------------- Форматы оплат (блок → формат) ---------------------- */
+
+export const SERVICE_FORMATS = [
+  { id: '1m', label: '1 месяц ведения', short: '1 мес.' },
+  { id: '3m', label: '3 месяца ведения', short: '3 мес.' },
+  { id: '6m', label: '6 месяцев ведения', short: '6 мес.' },
+  { id: '1y', label: '1 год ведения', short: '1 год' },
+];
+
+export const PAYMENT_FORMATS = [
+  ...BLOCK_SIZES.map((n) => ({ id: String(n), kind: 'training', block: n, label: blockLabel(n), short: String(n) })),
+  ...SERVICE_FORMATS.map((f) => ({ id: f.id, kind: 'service', block: 1, label: f.label, short: f.short })),
+];
+
+export const DEFAULT_FORMAT = '1';
+const FORMAT_BY_ID = new Map(PAYMENT_FORMATS.map((f) => [f.id, f]));
+
+const SERVICE_ALIASES = new Map();
+for (const f of SERVICE_FORMATS) SERVICE_ALIASES.set(f.label.toLowerCase(), f.id);
+const SERVICE_SHORT_ALIASES = {
+  '1 месяц': '1m', '1 мес': '1m', '1 мес ведения': '1m', 'месяц ведения': '1m',
+  '3 месяца': '3m', '3 мес': '3m', '3 мес ведения': '3m',
+  '6 месяцев': '6m', '6 мес': '6m', '6 мес ведения': '6m',
+  '1 год': '1y', 'год ведения': '1y', '12 месяцев ведения': '1y', '12 месяцев': '1y', 'год': '1y',
+};
+for (const [k, v] of Object.entries(SERVICE_SHORT_ALIASES)) SERVICE_ALIASES.set(k, v);
+
+/** Нормализует формат оплаты (id, число тренировок, старый block/kind, текстовую подпись) или null. */
+export function normalizeFormat(value) {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    const n = normalizeBlock(value);
+    return n === null ? null : String(n);
+  }
+  if (typeof value !== 'string') return null;
+  const cleaned = value.trim().toLowerCase().replace(/ё/g, 'е').replace(/\./g, '').replace(/\s+/g, ' ');
+  if (!cleaned) return null;
+  if (FORMAT_BY_ID.has(cleaned)) return cleaned;
+  if (SERVICE_ALIASES.has(cleaned)) return SERVICE_ALIASES.get(cleaned);
+  const n = normalizeBlock(cleaned);
+  return n === null ? null : String(n);
+}
+
+/** Формат записи (id): из p.format, иначе из p.block/kind; по умолчанию 1 тренировка. */
+export function formatOf(value) {
+  if (value && typeof value === 'object') {
+    const byFormat = normalizeFormat(value.format);
+    if (byFormat) return byFormat;
+    const byBlock = normalizeFormat(value.block !== undefined ? value.block : value.kind);
+    return byBlock || DEFAULT_FORMAT;
+  }
+  return normalizeFormat(value) || DEFAULT_FORMAT;
+}
+
+export function formatInfo(value) {
+  return FORMAT_BY_ID.get(formatOf(value)) || FORMAT_BY_ID.get(DEFAULT_FORMAT);
+}
+
+/** Ведение (месяцы/год) — не тренировочный блок. */
+export function isServiceFormat(value) {
+  return formatInfo(value).kind === 'service';
+}
+
+export function isTrainingFormat(value) {
+  return formatInfo(value).kind === 'training';
+}
+
+export function formatLabel(value) {
+  return formatInfo(value).label;
+}
+
+export function formatShortLabel(value) {
+  return formatInfo(value).short;
+}
+
+/** Значение поля block для формата: число тренировок или 1 (заглушка для ведения). */
+export function formatBlock(value) {
+  const info = formatInfo(value);
+  return info.kind === 'training' ? info.block : 1;
 }
 
 export const MONTHS_SHORT = ['янв', 'фев', 'мар', 'апр', 'май', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
@@ -362,7 +442,10 @@ export function marksOf(trainings, paymentId) {
  */
 export function reconcileTrainings(trainings, payments) {
   if (!Array.isArray(trainings)) return [];
-  const payIds = new Set(payments.map((p) => p.id));
+  // Отметки бывают только у тренировочных форматов; ведение в тренировки не попадает.
+  const payIds = new Set(
+    payments.filter((p) => p && !p.deleted && isTrainingFormat(p)).map((p) => p.id),
+  );
   const ids = new Set();
   const out = [];
   for (const t of trainings) {
@@ -389,16 +472,20 @@ export function reconcileTrainings(trainings, payments) {
  * сколько отмечено и сколько осталось.
  */
 export function contractOf(payment, trainings) {
-  const marks = marksOf(trainings, payment.id);
-  const total = payment.block;
+  const format = formatOf(payment);
+  const training = isTrainingFormat(format);
+  const marks = training ? marksOf(trainings, payment.id) : [];
+  const total = training ? formatInfo(format).block : 0;
   const done = Math.min(marks.length, total);
   return {
     payment,
+    format,
+    training,
     marks,
     total,
     done,
     remaining: Math.max(0, total - marks.length),
-    completed: marks.length >= total,
+    completed: training && total > 0 && marks.length >= total,
   };
 }
 
@@ -538,7 +625,7 @@ export function computeTrainingsByDates(trainings, payments, fromKey, toKey) {
     if (!t || t.deleted) continue;
     if (!(t.date >= fromDate && t.date <= toDate)) continue;
     const p = payMap.get(t.paymentId);
-    if (!p) continue;
+    if (!p || !isTrainingFormat(p)) continue;
     let g = byDate.get(t.date);
     if (!g) {
       g = { date: t.date, count: 0, namesSet: new Set(), names: [] };
@@ -576,7 +663,7 @@ export function computeContractSummary(payments, fromKey, toKey) {
     unpaidTotal: 0,
     paidCents: 0,
     unpaidCents: 0,
-    blocks: [],
+    formats: [],
     names: [],
     count: 0,
     hasData: false,
@@ -585,7 +672,9 @@ export function computeContractSummary(payments, fromKey, toKey) {
   const fromDate = `${fromKey}-01`;
   const end = parseMonthKey(toKey);
   const toDate = monthEndStr(end.y, end.m);
-  const blockMap = new Map(BLOCK_SIZES.map((b) => [b, { block: b, cents: 0, count: 0 }]));
+  const formatMap = new Map(
+    PAYMENT_FORMATS.map((f) => [f.id, { format: f.id, label: f.label, cents: 0, count: 0 }]),
+  );
   const nameMap = new Map();
   let paidCents = 0;
   let unpaidCents = 0;
@@ -604,23 +693,25 @@ export function computeContractSummary(payments, fromKey, toKey) {
     if (p.paid) {
       paidCents += c;
       n.paidCents += c;
-      const bm = blockMap.get(blockOf(p.block));
-      if (bm) {
-        bm.cents += c;
-        bm.count += 1;
+      // В разбивку по форматам попадают и тренировки, и ведение — только оплаченные.
+      const fm = formatMap.get(formatOf(p));
+      if (fm) {
+        fm.cents += c;
+        fm.count += 1;
       }
     } else {
       unpaidCents += c;
       n.unpaidCents += c;
     }
   }
-  const blocks = BLOCK_SIZES.map((b) => blockMap.get(b))
-    .filter((b) => b.cents > 0)
-    .map((b) => ({
-      block: b.block,
-      amount: fromCents(b.cents),
-      cents: b.cents,
-      count: b.count,
+  const formats = PAYMENT_FORMATS.map((f) => formatMap.get(f.id))
+    .filter((f) => f.cents > 0)
+    .map((f) => ({
+      format: f.format,
+      label: f.label,
+      amount: fromCents(f.cents),
+      cents: f.cents,
+      count: f.count,
     }));
   const names = [...nameMap.values()]
     .sort((a, b) => a.name.localeCompare(b.name, 'ru'))
@@ -636,7 +727,7 @@ export function computeContractSummary(payments, fromKey, toKey) {
     unpaidTotal: fromCents(unpaidCents),
     paidCents,
     unpaidCents,
-    blocks,
+    formats,
     names,
     count,
     hasData: count > 0,
@@ -896,11 +987,13 @@ export function parseBackup(text) {
     const id = typeof raw.id === 'string' && raw.id ? raw.id : '';
     if (id && seenPayIds.has(id)) continue;
     if (id) seenPayIds.add(id);
+    const format = formatOf(raw);
     payments.push({
       id,
       name,
       amount,
-      block: blockOf(raw.block !== undefined ? raw.block : raw.kind),
+      format,
+      block: formatBlock(format),
       date: raw.date,
       paid: raw.paid === true,
       createdAt: Number.isFinite(raw.createdAt) ? raw.createdAt : 0,
@@ -908,13 +1001,14 @@ export function parseBackup(text) {
     });
   }
   const rawTrainings = data && !Array.isArray(data) && Array.isArray(data.trainings) ? data.trainings : [];
-  const paymentIds = new Set(payments.map((p) => p.id).filter(Boolean));
+  const paymentById = new Map(payments.map((p) => [p.id, p]).filter(([id]) => id));
   const seenIds = new Set();
   const trainings = [];
   for (const raw of rawTrainings) {
     if (!raw || typeof raw !== 'object' || raw.deleted === true) continue;
     const paymentId = typeof raw.paymentId === 'string' ? raw.paymentId : '';
-    if (!paymentId || !paymentIds.has(paymentId)) continue;
+    const linkedPayment = paymentById.get(paymentId);
+    if (!paymentId || !linkedPayment || !isTrainingFormat(linkedPayment)) continue;
     if (!isValidDateStr(raw.date)) continue;
     const id = typeof raw.id === 'string' && raw.id ? raw.id : '';
     if (!id || seenIds.has(id)) continue;
