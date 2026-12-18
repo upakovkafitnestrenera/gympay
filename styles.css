@@ -592,6 +592,13 @@ main {
   right: 4px;
 }
 
+/* Пока формат не выбран — показываем подсказку «формат», затемнённую как placeholder */
+.add-form .add-format .block-select.is-placeholder {
+  color: var(--muted-2);
+  font-size: 13px;
+  font-weight: 400;
+}
+
 @media (min-width: 420px) {
   .add-form .add-format .block-select {
     padding-left: 9px;

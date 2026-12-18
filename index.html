@@ -101,8 +101,9 @@
             <input class="inp add-name" id="addName" name="name" type="text" placeholder="имя" maxlength="60" aria-label="имя оплаты" autocapitalize="words" autocomplete="off" enterkeyhint="next">
             <input class="inp inp-amount add-amount" id="addAmount" name="amount" type="text" inputmode="decimal" placeholder="сумма" maxlength="15" aria-label="сумма" enterkeyhint="next">
             <span class="block-field add-format">
-              <select class="inp block-select" id="addFormat" name="format" aria-label="формат">
-                <option value="1" selected>1 тренировка</option>
+              <select class="inp block-select format-select-add is-placeholder" id="addFormat" name="format" aria-label="формат">
+                <option value="" selected disabled>формат</option>
+                <option value="1">1 тренировка</option>
                 <option value="2">2 тренировки</option>
                 <option value="4">4 тренировки</option>
                 <option value="8">8 тренировок</option>

@@ -648,7 +648,8 @@ function addPayment() {
   const name = nameInput.value.trim();
   const amount = parseAmount(amountInput.value);
   const date = dateInput.value;
-  const format = normalizeFormat($('addFormat').value) || DEFAULT_FORMAT;
+  const formatSelect = $('addFormat');
+  const format = normalizeFormat(formatSelect ? formatSelect.value : '');
 
   if (!name) {
     toast('Введите имя оплаты', true);
@@ -658,6 +659,11 @@ function addPayment() {
   if (amount === null) {
     toast('Введите сумму больше нуля', true);
     amountInput.focus();
+    return;
+  }
+  if (!format) {
+    toast('Выберите формат', true);
+    if (formatSelect) formatSelect.focus();
     return;
   }
   if (!isValidDateStr(date)) {
@@ -680,11 +686,13 @@ function addPayment() {
   });
   persist();
   playAdd();
-  // После добавления очищаем все поля формы: имя, сумма, формат и дата (дата — снова сегодня).
+  // После добавления очищаем все поля формы: имя, сумма, формат (снова подсказка «формат») и дата (сегодня).
   nameInput.value = '';
   amountInput.value = '';
-  const formatSelect = $('addFormat');
-  if (formatSelect) formatSelect.value = DEFAULT_FORMAT;
+  if (formatSelect) {
+    formatSelect.value = '';
+    syncFormatPlaceholder(formatSelect);
+  }
   setDateValue('addDate', todayStr());
   renderPayments();
 
@@ -718,14 +726,30 @@ function amountToInput(n) {
   return String(n).replace('.', ',');
 }
 
-function fillFormatSelect(select) {
+function syncFormatPlaceholder(select) {
+  if (!select) return;
+  select.classList.toggle('is-placeholder', !select.value);
+}
+
+function fillFormatSelect(select, withPlaceholder = false) {
   if (!select) return;
   select.replaceChildren();
+  if (withPlaceholder) {
+    const placeholder = document.createElement('option');
+    placeholder.value = '';
+    placeholder.textContent = 'формат';
+    placeholder.disabled = true;
+    select.append(placeholder);
+  }
   for (const f of PAYMENT_FORMATS) {
     const option = document.createElement('option');
     option.value = f.id;
     option.textContent = f.label;
     select.append(option);
+  }
+  if (withPlaceholder) {
+    select.value = '';
+    syncFormatPlaceholder(select);
   }
 }
 
@@ -2419,6 +2443,9 @@ function bindNameCapitalization(input) {
 bindNameCapitalization($('addName'));
 bindNameCapitalization($('editName'));
 
+const addFormatSelect = $('addFormat');
+if (addFormatSelect) addFormatSelect.addEventListener('change', () => syncFormatPlaceholder(addFormatSelect));
+
 $('themeToggle').addEventListener('click', () => {
   applyTheme(theme === 'dark' ? 'light' : 'dark');
 });
@@ -2510,8 +2537,8 @@ document.addEventListener('visibilitychange', () => {
 function init() {
   applyTheme(theme, false);
   initDateFields();
-  fillFormatSelect($('addFormat'));
-  fillFormatSelect($('editFormat'));
+  fillFormatSelect($('addFormat'), true);
+  fillFormatSelect($('editFormat'), false);
 
   const now = new Date();
   const today = todayStr(now);
