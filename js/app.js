@@ -68,6 +68,12 @@ import {
   saveSyncMeta,
   loadScheduleSettings,
   saveScheduleSettings,
+  loadFontSize,
+  saveFontSize,
+  normalizeFontSize,
+  FONT_SIZES,
+  loadSoundEnabled,
+  saveSoundEnabled,
 } from './storage.js';
 import {
   ACCESS_OPEN,
@@ -92,6 +98,7 @@ import {
   playEventDeleted,
   playSwipe,
   unlockSounds,
+  setSoundEnabled,
 } from './sound.js';
 import {
   SPLASH_SPIN_MS,
@@ -117,6 +124,7 @@ const TITLES = {
   instructions: 'ИНСТРУКЦИЯ',
 };
 const APP_NAME = 'Gym&Pay';
+const FONT_SIZE_LABELS = { small: '12', medium: '14', large: '16' };
 const HINT_MONEY = 'нажмите на столбец — покажу подробно';
 const HINT_TRAININGS = 'нажмите на столбец — покажу даты и имена';
 const DATE_PLACEHOLDER = 'дд.мм.гггг';
@@ -132,7 +140,15 @@ let events = Array.isArray(initialData.events) ? initialData.events : [];
 let deletedPayments = Array.isArray(initialData.deletedPayments) ? initialData.deletedPayments : [];
 let deletedTrainings = Array.isArray(initialData.deletedTrainings) ? initialData.deletedTrainings : [];
 let theme = loadTheme();
+let fontSize = loadFontSize();
+let soundEnabled = loadSoundEnabled();
 let currentPage = 'trainings';
+let instructionsOrigin = null;
+let deferredInstallPrompt = null;
+let lastSyncResult = null;
+let syncUiBusy = false;
+let settingsHistoryPushed = false;
+let pendingSettingsNav = null;
 let guideMode = false;
 let editId = null;
 let editFormat = DEFAULT_FORMAT;
@@ -160,7 +176,6 @@ const expandedContracts = new Set();
 
 let scheduleSettings = loadScheduleSettings();
 let scheduleDate = todayStr();
-let scheduleSettingsOpen = false;
 let eventEditId = null;
 let eventDuration = 60;
 
@@ -324,8 +339,26 @@ function applyTheme(next, persistTheme = true) {
   if (meta) meta.setAttribute('content', next === 'light' ? '#ffffff' : '#151c2a');
   const sw = $('themeToggle');
   const light = next === 'light';
-  sw.setAttribute('aria-checked', String(light));
-  sw.setAttribute('aria-label', light ? 'Переключить на тёмную тему' : 'Переключить на светлую тему');
+  if (sw) {
+    sw.setAttribute('aria-checked', String(light));
+    sw.setAttribute('aria-label', light ? 'Переключить на тёмную тему' : 'Переключить на светлую тему');
+  }
+}
+
+/* --------------------------- Размер текста --------------------------- */
+
+/** Размер текста: 'small' (12) | 'medium' (14) | 'large' (16), применяется сразу. */
+function applyFontSize(next, save = true) {
+  fontSize = normalizeFontSize(next);
+  document.documentElement.dataset.fontSize = fontSize;
+  if (save) saveFontSize(fontSize);
+  const range = $('fontSizeRange');
+  if (range) range.value = String(FONT_SIZES.indexOf(fontSize));
+  const value = $('fontSizeValue');
+  if (value) value.textContent = FONT_SIZE_LABELS[fontSize] || '14';
+  for (const mark of document.querySelectorAll('.font-mark')) {
+    mark.classList.toggle('is-active', mark.dataset.size === fontSize);
+  }
 }
 
 /* ------------------------------ Роутинг ------------------------------ */
@@ -362,6 +395,7 @@ function route() {
     history.replaceState(null, '', '#schedule');
   }
   currentPage = page;
+  if (page !== 'instructions') instructionsOrigin = null;
 
   for (const p of PAGES) $('page-' + p).hidden = p !== page;
   syncPageGuides();
@@ -957,6 +991,268 @@ $('importFile').addEventListener('change', async () => {
   }
 });
 
+/* ------------------------------ НАСТРОЙКИ ------------------------------ */
+
+const settingsDialog = $('settingsDialog');
+const MODE_STANDALONE = typeof window.matchMedia === 'function'
+  && window.matchMedia('(display-mode: standalone)').matches;
+
+function updateSoundToggle() {
+  const btn = $('soundToggle');
+  if (!btn) return;
+  btn.setAttribute('aria-checked', String(soundEnabled));
+  btn.setAttribute('aria-label', soundEnabled ? 'Выключить звуки' : 'Включить звуки');
+}
+
+function formatSyncTime(value) {
+  if (!value) return '';
+  let d;
+  if (typeof value === 'number') d = new Date(value);
+  else if (/^\d+$/.test(String(value))) d = new Date(Number(value));
+  else d = new Date(value);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${String(d.getFullYear()).slice(-2)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function updateSyncPanel() {
+  const statusEl = $('syncStatus');
+  const hintEl = $('syncHint');
+  const btn = $('syncNowBtn');
+  if (!statusEl) return;
+  const enabled = syncEnabled();
+  if (!enabled) {
+    statusEl.dataset.state = 'off';
+    statusEl.textContent = 'Синхронизация выключена';
+    if (hintEl) hintEl.textContent = 'Данные хранятся только на этом устройстве.';
+    if (btn) btn.disabled = true;
+    return;
+  }
+  const online = typeof navigator === 'undefined' || navigator.onLine !== false;
+  if (btn) btn.disabled = syncUiBusy || !online || locked;
+  if (syncUiBusy) {
+    delete statusEl.dataset.state;
+    statusEl.textContent = 'Синхронизация…';
+  } else if (!online) {
+    statusEl.dataset.state = 'error';
+    statusEl.textContent = 'Нет интернета';
+  } else if (syncMeta.pending) {
+    statusEl.dataset.state = 'error';
+    statusEl.textContent = 'Есть неотправленные изменения';
+  } else if (lastSyncResult === 'error') {
+    statusEl.dataset.state = 'error';
+    statusEl.textContent = 'Не удалось синхронизировать';
+  } else if (lastSyncResult === 'ok' || syncMeta.serverUpdatedAt) {
+    statusEl.dataset.state = 'ok';
+    statusEl.textContent = syncMeta.serverUpdatedAt ? 'Сохранено в облачном хранилище' : 'Синхронизировано';
+  } else {
+    delete statusEl.dataset.state;
+    statusEl.textContent = 'Готово к синхронизации';
+  }
+  if (hintEl) {
+    const time = formatSyncTime(syncMeta.serverUpdatedAt);
+    hintEl.textContent = time
+      ? `Последнее сохранение: ${time}. Изменения отправляются автоматически, когда есть интернет.`
+      : 'Изменения отправляются автоматически, когда есть интернет.';
+  }
+}
+
+function updateInstallUi() {
+  const actions = $('installActions');
+  const hint = $('installHint');
+  if (!actions || !hint) return;
+  if (MODE_STANDALONE) {
+    actions.hidden = true;
+    hint.textContent = 'Приложение уже установлено на это устройство и работает офлайн.';
+    return;
+  }
+  if (deferredInstallPrompt) {
+    actions.hidden = false;
+    hint.textContent = 'Установите Gym&Pay на экран телефона — приложение откроется как обычное и будет работать офлайн.';
+  } else {
+    actions.hidden = true;
+    hint.textContent = 'Установка: в Chrome — меню ⋮ → «Установить приложение»; в Safari — «Поделиться» → «На экран „Домой“».';
+  }
+}
+
+function refreshSettingsUi() {
+  applyTheme(theme, false);
+  applyFontSize(fontSize, false);
+  updateSoundToggle();
+  initScheduleControls();
+  syncScheduleControls();
+  updateSyncPanel();
+  updateInstallUi();
+}
+
+function openSettings() {
+  if (locked || settingsDialog.open) return;
+  refreshSettingsUi();
+  document.body.classList.add('modal-open');
+  settingsDialog.showModal();
+  try {
+    history.pushState({ settingsOpen: true }, '', location.href);
+    settingsHistoryPushed = true;
+  } catch {
+    settingsHistoryPushed = false;
+  }
+}
+
+function closeSettings({ fromHistory = false, after = null } = {}) {
+  const wasOpen = settingsDialog.open;
+  const cleanupHistory = settingsHistoryPushed && !fromHistory;
+  settingsHistoryPushed = false;
+  if (wasOpen) {
+    document.body.classList.remove('modal-open');
+    settingsDialog.close();
+  }
+  if (cleanupHistory) {
+    pendingSettingsNav = after || null;
+    history.back();
+    return;
+  }
+  if (after) after();
+}
+
+settingsDialog.addEventListener('close', () => {
+  document.body.classList.remove('modal-open');
+  if (settingsHistoryPushed) {
+    settingsHistoryPushed = false;
+    history.back();
+  }
+});
+
+$('settingsToggle').addEventListener('click', openSettings);
+$('settingsClose').addEventListener('click', () => closeSettings());
+
+settingsDialog.addEventListener('click', (event) => {
+  if (event.target === settingsDialog) closeSettings();
+});
+
+window.addEventListener('popstate', () => {
+  if (settingsDialog.open) {
+    settingsHistoryPushed = false;
+    document.body.classList.remove('modal-open');
+    settingsDialog.close();
+  }
+  const after = pendingSettingsNav;
+  pendingSettingsNav = null;
+  if (after) after();
+});
+
+$('fontSizeRange').addEventListener('input', () => {
+  const idx = Number($('fontSizeRange').value);
+  applyFontSize(FONT_SIZES[idx] || 'medium');
+});
+
+$('soundToggle').addEventListener('click', () => {
+  soundEnabled = !soundEnabled;
+  saveSoundEnabled(soundEnabled);
+  setSoundEnabled(soundEnabled);
+  updateSoundToggle();
+  if (soundEnabled) {
+    unlockSounds();
+    playTap();
+  }
+});
+
+$('syncNowBtn').addEventListener('click', async () => {
+  if (!syncEnabled() || syncUiBusy) return;
+  if (!currentSyncIdentity()) {
+    toast('Нет доступа для синхронизации', true);
+    updateSyncPanel();
+    return;
+  }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    lastSyncResult = 'error';
+    updateSyncPanel();
+    toast('Нет интернета', true);
+    return;
+  }
+  syncUiBusy = true;
+  updateSyncPanel();
+  let ok = false;
+  try {
+    if (syncInFlight) await syncInFlight;
+    ok = await runSync(true);
+  } finally {
+    syncUiBusy = false;
+    lastSyncResult = ok ? 'ok' : 'error';
+    updateSyncPanel();
+  }
+  if (ok) toast('Синхронизировано');
+  else toast('Не удалось синхронизировать', true);
+});
+
+$('logoutBtn').addEventListener('click', () => {
+  const ok = confirm(
+    'Выйти на этом устройстве? Для входа снова понадобится код доступа. Оплаты, отметки тренировок и расписание сохранятся на устройстве.',
+  );
+  if (!ok) return;
+  saveDeviceCodeHash(null);
+  saveDeviceCode(null);
+  deviceHash = null;
+  deviceCode = null;
+  stopSyncTimers();
+  syncMeta = { id: null, pending: false, serverUpdatedAt: null };
+  saveSyncMeta(syncMeta);
+  lastSyncResult = null;
+  closeSettings();
+  showLock('Введите код доступа, чтобы снова войти на этом устройстве.');
+});
+
+$('resetSettingsBtn').addEventListener('click', () => {
+  const ok = confirm(
+    'Сбросить настройки? Вернутся тёмная тема, средний размер текста и часы календаря 07:00–23:00. Оплаты, отметки, расписание и доступ не изменятся.',
+  );
+  if (!ok) return;
+  applyTheme('dark');
+  applyFontSize('medium');
+  scheduleSettings = normalizeScheduleSettings({ view: 'day', from: 7, to: 23 });
+  saveScheduleSettings(scheduleSettings);
+  syncScheduleControls();
+  renderSchedule();
+  toast('Настройки сброшены');
+});
+
+$('openInstructions').addEventListener('click', () => {
+  if (currentPage && currentPage !== 'instructions') instructionsOrigin = currentPage;
+  closeSettings({ after: () => { location.hash = '#instructions'; } });
+});
+
+$('instructionsBack').addEventListener('click', () => {
+  if (instructionsOrigin) {
+    instructionsOrigin = null;
+    history.back();
+  } else {
+    location.hash = '#trainings';
+  }
+});
+
+$('installBtn').addEventListener('click', async () => {
+  const promptEvent = deferredInstallPrompt;
+  if (!promptEvent) return;
+  deferredInstallPrompt = null;
+  try {
+    promptEvent.prompt();
+    await promptEvent.userChoice;
+  } catch {
+    /* установка недоступна — покажем подсказку */
+  }
+  updateInstallUi();
+});
+
+window.addEventListener('beforeinstallprompt', (event) => {
+  event.preventDefault();
+  deferredInstallPrompt = event;
+  updateInstallUi();
+});
+
+window.addEventListener('appinstalled', () => {
+  deferredInstallPrompt = null;
+  updateInstallUi();
+});
+
 /* ------------------------------ РАСПИСАНИЕ ------------------------------ */
 
 const WEEKDAY_MON = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'];
@@ -1006,10 +1302,6 @@ function syncScheduleControls() {
     btn.classList.toggle('active', active);
     btn.setAttribute('aria-pressed', String(active));
   }
-  const box = $('scheduleSettings');
-  if (box) box.hidden = !scheduleSettingsOpen;
-  const toggle = $('scheduleSettingsToggle');
-  if (toggle) toggle.setAttribute('aria-expanded', String(scheduleSettingsOpen));
 }
 
 function eventTimeLabel(ev) {
@@ -1429,17 +1721,13 @@ $('scheduleViewSeg').addEventListener('click', (event) => {
   renderSchedule();
 });
 
-$('scheduleSettingsToggle').addEventListener('click', () => {
-  scheduleSettingsOpen = !scheduleSettingsOpen;
-  syncScheduleControls();
-});
-
 $('scheduleFrom').addEventListener('change', () => {
   scheduleSettings = normalizeScheduleSettings({
     ...scheduleSettings,
     from: Number($('scheduleFrom').value),
   });
   saveScheduleSettings(scheduleSettings);
+  syncScheduleControls();
   renderSchedule();
 });
 
@@ -1449,6 +1737,7 @@ $('scheduleTo').addEventListener('change', () => {
     to: Number($('scheduleTo').value),
   });
   saveScheduleSettings(scheduleSettings);
+  syncScheduleControls();
   renderSchedule();
 });
 
@@ -1851,6 +2140,7 @@ function showLock(message = '') {
   guideMode = false;
   stopSyncTimers();
   closeEdit();
+  if (settingsDialog.open) closeSettings();
   stopSplash();
   showLockError(message);
   const input = $('lockCode');
@@ -2023,6 +2313,7 @@ function markLocalChanged() {
   }
   syncMeta.pending = true;
   saveSyncMeta(syncMeta);
+  updateSyncPanel();
   scheduleSync(600, false);
 }
 
@@ -2171,7 +2462,16 @@ function runSync(pullFirst = false) {
   }
   const ident = currentSyncIdentity();
   syncInFlight = doSync(ident, pullFirst)
-    .catch(() => false)
+    .then((ok) => {
+      lastSyncResult = ok ? 'ok' : 'error';
+      updateSyncPanel();
+      return ok;
+    })
+    .catch(() => {
+      lastSyncResult = 'error';
+      updateSyncPanel();
+      return false;
+    })
     .finally(() => {
       syncInFlight = null;
       if (syncAgain) {
@@ -2509,20 +2809,31 @@ if (bottomNav) {
 window.addEventListener('hashchange', route);
 
 window.addEventListener('online', () => {
+  updateSyncPanel();
   if (!appReady || locked) return;
   if (syncMeta.pending) scheduleSync(0, false);
   else runSync(true);
 });
 
+window.addEventListener('offline', () => {
+  updateSyncPanel();
+});
+
 document.addEventListener('visibilitychange', () => {
   if (document.hidden || !appReady || locked) return;
+  updateSyncPanel();
   if (syncMeta.pending) scheduleSync(0, false);
 });
 
 /* ------------------------------- Старт ------------------------------- */
 
 function init() {
+  setSoundEnabled(soundEnabled);
   applyTheme(theme, false);
+  applyFontSize(fontSize, false);
+  updateSoundToggle();
+  updateSyncPanel();
+  updateInstallUi();
   initDateFields();
   fillFormatSelect($('addFormat'), true);
   fillFormatSelect($('editFormat'), false);

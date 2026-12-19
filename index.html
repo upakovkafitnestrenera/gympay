@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru" data-theme="dark">
+<html lang="ru" data-theme="dark" data-font-size="medium">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
@@ -19,6 +19,10 @@
           }
         }
         if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
+        var f = localStorage.getItem('money.font.v1');
+        if (f === 'small' || f === 'medium' || f === 'large') {
+          document.documentElement.dataset.fontSize = f;
+        }
       } catch (e) { /* игнорируем */ }
     })();
   </script>
@@ -62,8 +66,11 @@
   <header class="appbar">
     <img class="appbar-logo" src="icons/logo-source.png" width="30" height="30" alt="">
     <h1 class="appbar-title" id="pageTitle">ТРЕНИРОВКИ</h1>
-    <button id="themeToggle" class="theme-switch" type="button" role="switch" aria-checked="false" aria-label="Переключить на светлую тему">
-      <span class="theme-switch-knob"></span>
+    <button id="settingsToggle" class="settings-gear" type="button" aria-label="Настройки" aria-haspopup="dialog" aria-controls="settingsDialog">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="12" cy="12" r="3.2"></circle>
+        <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 0 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 0 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 0 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 0 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 0 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 0 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"></path>
+      </svg>
     </button>
   </header>
 
@@ -91,7 +98,7 @@
           <li>Сверху — ввод в две строки: имя и сумма, ниже формат и дата. Нажмите на монетку — новая оплата появится в списке сверху и сразу будет отмечена оплаченной (звучит звук монеты).</li>
           <li>«Формат» — тренировки (1, 2, 4, 8, 10, 12 или 24) или ведение (1 месяц, 3 месяца, 6 месяцев, 1 год). Монетка в строке переключает «оплачено / не оплачено» (звучит звон монет). Ведение не попадает в ТРЕНИРОВКИ, но учитывается в КОНТРАКТАХ и сводках. Неоплаченные записи тоже видны в ТРЕНИРОВКАХ (тренировки) и КОНТРАКТАХ.</li>
           <li>Нажмите на имя — откроется редактирование или удаление. Если по оплате уже есть отметки, удаление спросит подтверждение и удалит их.</li>
-          <li>Внизу — резервная копия: «Экспорт» сохраняет оплаты, отметки и события РАСПИСАНИЯ в файл; «Импорт» заменяет данные из файла.</li>
+          <li>Резервная копия, синхронизация, звуки и другие настройки — под шестерёнкой справа вверху.</li>
         </ul>
       </div>
       <div class="payments-top">
@@ -128,13 +135,6 @@
       </div>
 
       <div class="list" id="paymentsList"></div>
-
-      <div class="backup">
-        <span class="backup-label">Резервная копия</span>
-        <button type="button" class="ghost-btn" id="exportBtn">Экспорт</button>
-        <button type="button" class="ghost-btn" id="importBtn">Импорт</button>
-        <input type="file" id="importFile" accept="application/json,.json" hidden>
-      </div>
     </section>
 
     <!-- ===================== КОНТРАКТЫ (период, сводка, две диаграммы, контракты) ===================== -->
@@ -215,7 +215,7 @@
         <h2 class="help-title">РАСПИСАНИЕ</h2>
         <ul class="help-list">
           <li>Вид переключается кнопками «День · Неделя · Месяц»; свайп влево-вправо листает дни, недели или месяцы. Кнопка «Сегодня» возвращает к текущей дате.</li>
-          <li>В настройках выберите диапазон часов «с … по …» (по умолчанию 07:00–23:00, шаг сетки 30 минут; последняя строка при «по 23:00» — 22:30).</li>
+          <li>Диапазон часов «с … по …» (по умолчанию 07:00–23:00, шаг сетки 30 минут; последняя строка при «по 23:00» — 22:30) выбирается в настройках — шестерёнка справа вверху, раздел «Календарь».</li>
           <li>Нажмите на свободный слот — откроется окно события: короткая фраза, дата, время начала и длительность (30 мин, 1 ч, 1,5 ч, 2 ч, 2,5 ч, 3 ч; по умолчанию 1 ч).</li>
           <li>Событие занимает все свои 30-минутные слоты (например, 1,5 ч с 7:00 — это 7:00, 7:30 и 8:00; следующий свободный слот — 8:30). События после 24:00 переходят на следующий день.</li>
           <li>Нажмите на существующее событие, чтобы изменить фразу, дату, время или длительность либо удалить его. В виде «Месяц» нажатие на день открывает этот день.</li>
@@ -236,17 +236,6 @@
             <button type="button" class="seg-btn" data-view="month" aria-pressed="false">Месяц</button>
           </div>
           <button type="button" class="ghost-btn schedule-today" id="scheduleToday">Сегодня</button>
-          <button type="button" class="ghost-btn schedule-settings-btn" id="scheduleSettingsToggle" aria-expanded="false">Настройки</button>
-        </div>
-        <div class="schedule-settings" id="scheduleSettings" hidden>
-          <label class="schedule-range-field">
-            <span class="period-label">с</span>
-            <select class="inp schedule-hour" id="scheduleFrom" aria-label="Начало дня (час)"></select>
-          </label>
-          <label class="schedule-range-field">
-            <span class="period-label">по</span>
-            <select class="inp schedule-hour" id="scheduleTo" aria-label="Конец дня (час)"></select>
-          </label>
         </div>
       </div>
 
@@ -254,7 +243,11 @@
     </section>
 
     <!-- ===================== ИНСТРУКЦИЯ ===================== -->
-    <section class="page" id="page-instructions" data-page="instructions" hidden>
+    <section class="page page-instructions" id="page-instructions" data-page="instructions" hidden>
+      <div class="instructions-top">
+        <button type="button" class="back-btn" id="instructionsBack">← Назад</button>
+      </div>
+
       <div class="panel help-panel">
         <h2 class="help-title">ТРЕНИРОВКИ</h2>
         <ul class="help-list">
@@ -265,7 +258,7 @@
           <li>Дату отметки можно поставить любую — в том числе раньше даты оплаты или в будущем.</li>
           <li>Когда все тренировки формата отмечены, оплата переезжает вниз в раздел «Завершённые»; номера на шкале остаются видны. Её можно открыть и снять ошибочную отметку — тогда она вернётся в активные.</li>
           <li>Новые оплаты тренировочных форматов — сверху; неоплаченные помечены красным «не оплачено». Ведение в ТРЕНИРОВКИ не попадает.</li>
-          <li>Звуки: постановка отметки — короткий звук, снятие отметки — другой короткий звук, выбор отметки — тихий тап, изменение даты — мягкий клик. Переключение вкладок внизу — звук касания. Добавление оплаты и монетка озвучиваются в ОПЛАТАХ.</li>
+          <li>Звуки: постановка отметки — короткий звук, снятие отметки — другой короткий звук, выбор отметки — тихий тап, изменение даты — мягкий клик. Переключение вкладок внизу — звук касания. Добавление оплаты и монетка озвучиваются в ОПЛАТАХ. Все звуки можно выключить в настройках — шестерёнка справа вверху.</li>
         </ul>
       </div>
 
@@ -280,16 +273,17 @@
           <li>Нажмите на имя — откроется редактирование или удаление. Остальные поля строки окно не открывают. При удалении оплаты удаляются и её отметки тренировок (приложение спросит подтверждение).</li>
           <li>При входе по коду в первый раз открываются ОПЛАТЫ с подсказкой; при переходе по вкладкам подсказка показывается на каждой странице.</li>
           <li>Звуки: добавление оплаты — звук падающей монеты; снятие галочки в строке — короткий звон, повторная установка галочки — звук монеты.</li>
+          <li>Резервная копия, синхронизация и остальные настройки — под шестерёнкой справа вверху.</li>
         </ul>
       </div>
 
       <div class="panel help-panel">
         <h2 class="help-title">РАСПИСАНИЕ</h2>
         <ul class="help-list">
-          <li>Вкладка РАСПИСАНИЕ — личный календарь событий. Вид переключается кнопками «День · Неделя · Месяц».</li>
+          <li>Вкладка РАСПИСАНИЕ — личный календарь событий. Сверху закреплены дата со стрелками, переключатель вида и кнопка «Сегодня». Вид переключается кнопками «День · Неделя · Месяц».</li>
           <li><strong>День:</strong> заголовок вида «пятница 18 декабря» и сетка слотов по 30 минут. <strong>Неделя:</strong> семь дней с событиями по времени. <strong>Месяц:</strong> календарь на месяц со всеми событиями; нажатие на день открывает его в виде «День».</li>
           <li>Свайп влево-вправо листает вперёд-назад: в виде «День» — дни, «Неделя» — недели, «Месяц» — месяцы. Кнопка «Сегодня» возвращает к текущей дате.</li>
-          <li><strong>Настройки:</strong> диапазон часов «с … по …» с округлением до часа. По умолчанию 07:00–23:00; при «по 23:00» последняя строка сетки — 22:30.</li>
+          <li><strong>Часы сетки дня:</strong> в настройках — шестерёнка справа вверху, раздел «Календарь» — выберите «с … по …» с округлением до часа. По умолчанию 07:00–23:00; при «по 23:00» последняя строка сетки — 22:30.</li>
           <li>Нажмите на свободный слот — откроется окно события: короткая фраза, дата, время начала и длительность: 30 мин, 1 ч, 1,5 ч, 2 ч, 2,5 ч или 3 ч (по умолчанию 1 ч).</li>
           <li>Событие занимает все свои 30-минутные слоты и показывается одним объединённым блоком: например, 1,5 ч с 7:00 — это 7:00, 7:30 и 8:00, следующий свободный слот — 8:30.</li>
           <li>Событие может заканчиваться после 24:00 — тогда оно занимает слоты и следующего дня. Наложение событий не допускается.</li>
@@ -314,14 +308,30 @@
       </div>
 
       <div class="panel help-panel">
+        <h2 class="help-title">НАСТРОЙКИ</h2>
+        <ul class="help-list">
+          <li>Настройки открываются шестерёнкой справа вверху. Панель закрывается крестиком, нажатием на затемнённый фон, клавишей Esc или кнопкой «назад» телефона.</li>
+          <li><strong>Оформление:</strong> переключатель «Светлая тема» и ползунок размера текста <strong>12 · 14 · 16</strong> (мелкий · средний · крупный). Текст всех страниц меняется сразу, выбор запоминается.</li>
+          <li><strong>Календарь:</strong> часы «с … по …» для сетки дня в РАСПИСАНИИ.</li>
+          <li><strong>Звуки:</strong> общий переключатель. Когда звуки выключены, не воспроизводятся ни монеты, ни отметки, ни события расписания.</li>
+          <li><strong>Резервная копия:</strong> «Экспорт» сохраняет оплаты, отметки тренировок и события расписания в файл; «Импорт» заменяет данные из файла (с подтверждением).</li>
+          <li><strong>Синхронизация:</strong> показано состояние и кнопка «Синхронизировать сейчас». Автоматическая синхронизация продолжает работать, когда есть интернет.</li>
+          <li><strong>Инструкция</strong> открывается из настроек. В нижнем меню четыре вкладки: ТРЕНИРОВКИ, ОПЛАТЫ, РАСПИСАНИЕ, КОНТРАКТЫ.</li>
+          <li><strong>О приложении:</strong> название, версия и установка. Если браузер поддерживает установку, появится кнопка «Установить приложение»; иначе показана подсказка для Android и iPhone.</li>
+          <li><strong>Код доступа и устройство:</strong> «Выйти на этом устройстве» отвязывает код на этом телефоне и снова показывает экран входа. Оплаты, отметки и расписание на устройстве сохраняются; чтобы вернуться, введите код заново.</li>
+          <li><strong>Сбросить настройки:</strong> возвращает тёмную тему, средний размер текста и часы календаря по умолчанию. Оплаты, отметки, расписание и доступ не удаляются.</li>
+        </ul>
+      </div>
+
+      <div class="panel help-panel">
         <h2 class="help-title">РЕЗЕРВНАЯ КОПИЯ</h2>
         <ul class="help-list">
           <li>Данные хранятся на этом телефоне и, когда есть интернет, автоматически сохраняются в защищённом облачном хранилище. Один код можно использовать на нескольких устройствах — изменения объединяются без потери данных.</li>
           <li>Без интернета изменения остаются на телефоне и досылаются автоматически, когда связь появится.</li>
-          <li>«Экспорт» внизу ОПЛАТ сохраняет файл с оплатами, отметками тренировок и событиями РАСПИСАНИЯ — держите его в надёжном месте.</li>
-          <li>«Импорт» заменяет все записи данными из файла (спросит подтверждение), включая события расписания. Старые файлы экспорта (без расписания) тоже подходят.</li>
+          <li>«Экспорт» в настройках (шестерёнка справа вверху) сохраняет файл с оплатами, отметками тренировок и событиями РАСПИСАНИЯ — держите его в надёжном месте.</li>
+          <li>«Импорт» в настройках заменяет все записи данными из файла (спросит подтверждение), включая события расписания. Старые файлы экспорта (без расписания) тоже подходят.</li>
           <li>При очистке данных браузера оплаты и тренировки восстановятся автоматически после входа по коду (или из файла «Экспорт»); расписание — из файла «Экспорт».</li>
-          <li><strong>Переход на другой телефон:</strong> 1) на старом телефоне откройте ОПЛАТЫ → «Экспорт» и сохраните файл; перешлите его на новый телефон (мессенджером, почтой или в облако); 2) на новом телефоне откройте ссылку приложения, установите его и введите код доступа (если приложение его попросит); 3) откройте ОПЛАТЫ → «Импорт» и выберите сохранённый файл — оплаты, тренировки и расписание восстановятся.</li>
+          <li><strong>Переход на другой телефон:</strong> 1) на старом телефоне откройте настройки → «Экспорт» и сохраните файл; перешлите его на новый телефон (мессенджером, почтой или в облако); 2) на новом телефоне откройте ссылку приложения, установите его и введите код доступа (если приложение его попросит); 3) откройте настройки → «Импорт» и выберите сохранённый файл — оплаты, тренировки и расписание восстановятся.</li>
         </ul>
       </div>
 
@@ -333,14 +343,16 @@
           <li>При первом входе по коду открываются ОПЛАТЫ с подсказкой; при переходе по вкладкам показывается подсказка текущей страницы. При следующих запусках и перезагрузках открываются ТРЕНИРОВКИ без подсказок.</li>
           <li>Если после обновления приложение попросит код ещё раз — введите его: это нужно для сохранения данных.</li>
           <li>Если доступ по коду закрыт, приложение снова попросит ввести код.</li>
-          <li>Вводить можно с дефисами или без, регистр не важен. Страница ИНСТРУКЦИЯ всегда доступна отдельной вкладкой; нажатие на логотип в шапке её не открывает.</li>
+          <li>Вводить можно с дефисами или без, регистр не важен. Инструкция открывается из настроек — шестерёнка справа вверху; нажатие на логотип в шапке её не открывает. На странице инструкции кнопка «← Назад» возвращает на предыдущую страницу.</li>
+          <li>Выйти с устройства можно в настройках → «Код доступа и устройство» → «Выйти на этом устройстве».</li>
         </ul>
       </div>
 
       <div class="panel help-panel">
         <h2 class="help-title">УСТАНОВКА НА ANDROID</h2>
         <ul class="help-list">
-          <li>Откройте приложение в Chrome → меню ⋮ → «Установить приложение» (или «Добавить на главный экран»).</li>
+          <li>Откройте ссылку приложения в Chrome → меню ⋮ → «Установить приложение» (или «Добавить на главный экран»).</li>
+          <li>Если браузер поддерживает установку, в настройках → «О приложении» появится кнопка «Установить приложение».</li>
           <li>Значок «Gym&amp;Pay» появится на главном экране; приложение работает офлайн.</li>
         </ul>
       </div>
@@ -355,11 +367,12 @@
       </div>
 
       <div class="panel help-panel">
-        <h2 class="help-title">ТЕМА</h2>
+        <h2 class="help-title">ТЕМА И РАЗМЕР ТЕКСТА</h2>
         <ul class="help-list">
-          <li>Тёмная и светлая тема — переключатель-ползунок в правом верхнем углу.</li>
+          <li>Тёмная и светлая тема переключается в настройках — шестерёнка справа вверху, «Светлая тема».</li>
+          <li>Там же ползунок размера текста: 12 · 14 · 16 (мелкий · средний · крупный). Меняется весь интерфейс, поля ввода на сенсорных экранах остаются не меньше 16 px, чтобы не срабатывал автозум.</li>
           <li>Фон всех страниц, входа и сплэша — плавный диагональный градиент (светлее слева сверху, темнее справа снизу).</li>
-          <li>Выбор запоминается.</li>
+          <li>Выбор темы и размера текста запоминается.</li>
         </ul>
       </div>
     </section>
@@ -394,14 +407,131 @@
       </svg>
       <span>КОНТРАКТЫ</span>
     </a>
-    <a class="nav-item" href="#instructions" data-nav="instructions">
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <path d="M12 6.6C10.6 5.4 8.6 4.9 6 4.9c-1 0-1.9.1-2.7.3v13.5c.8-.2 1.7-.3 2.7-.3 2.6 0 4.6.5 6 1.7 1.4-1.2 3.4-1.7 6-1.7 1 0 1.9.1 2.7.3V5.2c-.8-.2-1.7-.3-2.7-.3-2.6 0-4.6.5-6 1.7Z"></path>
-        <path d="M12 6.6v13.5"></path>
-      </svg>
-      <span>ИНСТРУКЦИЯ</span>
-    </a>
   </nav>
+
+  <!-- Настройки: панель под шапкой -->
+  <dialog class="settings-panel" id="settingsDialog" aria-labelledby="settingsTitle">
+    <div class="settings-head">
+      <h2 class="settings-heading" id="settingsTitle">НАСТРОЙКИ</h2>
+      <button type="button" class="settings-close" id="settingsClose" aria-label="Закрыть настройки">×</button>
+    </div>
+    <div class="settings-body">
+      <div class="settings-section-label">Оформление</div>
+      <div class="settings-card">
+        <div class="settings-row">
+          <span class="settings-label">Светлая тема</span>
+          <button id="themeToggle" class="theme-switch" type="button" role="switch" aria-checked="false" aria-label="Переключить на светлую тему">
+            <span class="theme-switch-knob"></span>
+          </button>
+        </div>
+        <div class="settings-divider"></div>
+        <div class="settings-font-block">
+          <div class="settings-row settings-row-plain">
+            <label class="settings-label" for="fontSizeRange">Размер текста</label>
+            <span class="settings-value" id="fontSizeValue">14</span>
+          </div>
+          <input class="font-range" id="fontSizeRange" type="range" min="0" max="2" step="1" value="1" aria-label="Размер текста: мелкий, средний или крупный">
+          <div class="font-marks" id="fontSizeMarks" aria-hidden="true">
+            <span class="font-mark" data-size="small"><b>12</b> мелкий</span>
+            <span class="font-mark is-active" data-size="medium"><b>14</b> средний</span>
+            <span class="font-mark" data-size="large"><b>16</b> крупный</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="settings-section-label">Календарь</div>
+      <div class="settings-card">
+        <div class="settings-block">
+          <div class="settings-label">Часы в сетке дня</div>
+          <div class="settings-hours">
+            <label class="settings-hour-field">
+              <span class="period-label">с</span>
+              <select class="inp settings-select schedule-hour" id="scheduleFrom" aria-label="Начало дня (час)"></select>
+            </label>
+            <label class="settings-hour-field">
+              <span class="period-label">по</span>
+              <select class="inp settings-select schedule-hour" id="scheduleTo" aria-label="Конец дня (час)"></select>
+            </label>
+          </div>
+          <p class="settings-hint">По умолчанию 07:00–23:00. Последняя строка при «по 23:00» — 22:30.</p>
+        </div>
+      </div>
+
+      <div class="settings-section-label">Звуки</div>
+      <div class="settings-card">
+        <div class="settings-row">
+          <span class="settings-label">Звуки приложения</span>
+          <button id="soundToggle" class="theme-switch" type="button" role="switch" aria-checked="true" aria-label="Выключить звуки">
+            <span class="theme-switch-knob"></span>
+          </button>
+        </div>
+        <p class="settings-hint settings-hint-inset">Касания, монеты, отметки тренировок и события расписания.</p>
+      </div>
+
+      <div class="settings-section-label">Данные</div>
+      <div class="settings-card">
+        <div class="settings-block">
+          <div class="settings-title">Резервная копия</div>
+          <p class="settings-hint">Оплаты, отметки тренировок и события расписания сохраняются в файл и восстанавливаются из него.</p>
+          <div class="settings-actions">
+            <button type="button" class="btn btn-ghost settings-action" id="exportBtn">Экспорт</button>
+            <button type="button" class="btn btn-ghost settings-action" id="importBtn">Импорт</button>
+            <input type="file" id="importFile" accept="application/json,.json" hidden>
+          </div>
+        </div>
+        <div class="settings-divider"></div>
+        <div class="settings-block">
+          <div class="settings-title">Синхронизация</div>
+          <div class="sync-status" id="syncStatus" role="status">Проверка…</div>
+          <p class="settings-hint" id="syncHint"></p>
+          <div class="settings-actions">
+            <button type="button" class="btn btn-primary settings-action" id="syncNowBtn">Синхронизировать сейчас</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="settings-section-label">Справка</div>
+      <button type="button" class="settings-card settings-nav" id="openInstructions">
+        <span class="settings-nav-text">
+          <span class="settings-title">Инструкция</span>
+          <span class="settings-hint">Как пользоваться разделами, звуками и резервной копией</span>
+        </span>
+        <span class="settings-chevron" aria-hidden="true">›</span>
+      </button>
+      <div class="settings-card">
+        <div class="settings-block">
+          <div class="settings-row settings-row-plain">
+            <span class="settings-title">Gym&amp;Pay</span>
+            <span class="settings-value" id="appVersion">версия 3.0</span>
+          </div>
+          <p class="settings-hint" id="installHint">Установка: в Chrome — меню ⋮ → «Установить приложение»; в Safari — «Поделиться» → «На экран „Домой“».</p>
+          <div class="settings-actions" id="installActions" hidden>
+            <button type="button" class="btn btn-primary settings-action" id="installBtn">Установить приложение</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="settings-section-label">Доступ</div>
+      <div class="settings-card">
+        <div class="settings-block">
+          <div class="settings-title">Код доступа и устройство</div>
+          <p class="settings-hint" id="deviceHint">Код доступа привязан к этому устройству. Данные на телефоне сохранятся.</p>
+          <div class="settings-actions">
+            <button type="button" class="btn btn-ghost settings-action" id="logoutBtn">Выйти на этом устройстве</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="settings-card settings-reset-card">
+        <div class="settings-block">
+          <p class="settings-hint">Вернуть тёмную тему, средний размер текста и часы календаря по умолчанию. Оплаты, отметки, расписание и доступ не удаляются.</p>
+          <div class="settings-actions">
+            <button type="button" class="btn btn-ghost settings-action" id="resetSettingsBtn">Сбросить настройки</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </dialog>
 
   <!-- Редактирование оплаты -->
   <dialog class="sheet" id="editDialog" aria-labelledby="editTitle">

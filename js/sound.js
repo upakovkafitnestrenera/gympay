@@ -2,6 +2,16 @@
 // Все файлы лежат внутри приложения и кэшируются для работы офлайн.
 
 let ctx = null;
+let soundEnabled = true;
+
+/** Включение/выключение всех звуков приложения (общий переключатель в настройках). */
+export function setSoundEnabled(enabled) {
+  soundEnabled = enabled !== false;
+}
+
+export function isSoundEnabled() {
+  return soundEnabled;
+}
 
 function getCtx() {
   if (ctx) return ctx;
@@ -74,6 +84,7 @@ function clink(c, start, freq, gain) {
 
 /** Короткий звон падающих монет (~0,4 с). */
 export function playCoin() {
+  if (!soundEnabled) return;
   const c = readyCtx();
   if (!c) return;
   try {
@@ -89,6 +100,7 @@ export function playCoin() {
 
 /** Короткий мягкий звук касания (тайп) для переключения вкладок. */
 export function playTap() {
+  if (!soundEnabled) return;
   const c = readyCtx();
   if (!c) return;
   try {
@@ -101,6 +113,7 @@ export function playTap() {
 
 /** Тихий тап: выбор уже отмеченной ячейки (без постановки/снятия). */
 export function playPick() {
+  if (!soundEnabled) return;
   const c = readyCtx();
   if (!c) return;
   try {
@@ -200,6 +213,7 @@ function createSamplePlayer(src, volume, clip = null) {
       loadSampleBuffer(src).catch(() => {});
     },
     play() {
+      if (!soundEnabled) return;
       try {
         if (!readyCtx()) return;
         loadSampleBuffer(src).then(playBuffer, () => {});
@@ -237,6 +251,7 @@ whooshPlayer.preload();
 
 /** Разблокировать звуки по первому касанию/нажатию (best-effort, для звука монеты на сплэше). */
 export function unlockSounds() {
+  if (!soundEnabled) return;
   readyCtx();
   for (const player of samplePlayers) player.prepare();
 }
@@ -263,6 +278,7 @@ export function playDate() {
 
 /** Мягкий щелчок при нажатии на слот РАСПИСАНИЯ. */
 export function playSlot() {
+  if (!soundEnabled) return;
   const c = readyCtx();
   if (!c) return;
   try {
@@ -275,6 +291,7 @@ export function playSlot() {
 
 /** Короткий приятный сигнал после сохранения события. */
 export function playEventSaved() {
+  if (!soundEnabled) return;
   const c = readyCtx();
   if (!c) return;
   try {
@@ -287,6 +304,7 @@ export function playEventSaved() {
 
 /** Мягкий нисходящий звук при удалении события. */
 export function playEventDeleted() {
+  if (!soundEnabled) return;
   const c = readyCtx();
   if (!c) return;
   try {

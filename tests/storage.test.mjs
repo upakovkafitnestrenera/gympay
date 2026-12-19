@@ -11,6 +11,15 @@ import {
   saveData,
   loadScheduleSettings,
   saveScheduleSettings,
+  FONT_SIZE_KEY,
+  SOUND_KEY,
+  FONT_SIZES,
+  DEFAULT_FONT_SIZE,
+  normalizeFontSize,
+  loadFontSize,
+  saveFontSize,
+  loadSoundEnabled,
+  saveSoundEnabled,
 } from '../js/storage.js';
 
 function makeStorage() {
@@ -216,4 +225,41 @@ test('настройки расписания хранятся локально 
   assert.deepEqual(loadScheduleSettings(), { view: 'week', from: 8, to: 21 });
   localStorage.setItem(SCHEDULE_KEY, 'не json');
   assert.deepEqual(loadScheduleSettings(), { view: 'day', from: 7, to: 23 });
+});
+
+test('размер текста: ключ money.font.v1, значения small/medium/large, по умолчанию medium', () => {
+  globalThis.localStorage = makeStorage();
+  assert.equal(FONT_SIZE_KEY, 'money.font.v1');
+  assert.deepEqual(FONT_SIZES, ['small', 'medium', 'large']);
+  assert.equal(DEFAULT_FONT_SIZE, 'medium');
+  assert.equal(normalizeFontSize('small'), 'small');
+  assert.equal(normalizeFontSize('large'), 'large');
+  assert.equal(normalizeFontSize('huge'), 'medium');
+  assert.equal(normalizeFontSize(null), 'medium');
+  assert.equal(localStorage.getItem(FONT_SIZE_KEY), null);
+  assert.equal(loadFontSize(), 'medium');
+  assert.equal(saveFontSize('small'), true);
+  assert.equal(localStorage.getItem(FONT_SIZE_KEY), 'small');
+  assert.equal(loadFontSize(), 'small');
+  saveFontSize('large');
+  assert.equal(loadFontSize(), 'large');
+  saveFontSize('unknown');
+  assert.equal(localStorage.getItem(FONT_SIZE_KEY), 'medium');
+  localStorage.setItem(FONT_SIZE_KEY, 'xxl');
+  assert.equal(loadFontSize(), 'medium');
+});
+
+test('звуки: ключ money.sound.v1, on/off, по умолчанию включены', () => {
+  globalThis.localStorage = makeStorage();
+  assert.equal(SOUND_KEY, 'money.sound.v1');
+  assert.equal(localStorage.getItem(SOUND_KEY), null);
+  assert.equal(loadSoundEnabled(), true);
+  assert.equal(saveSoundEnabled(false), true);
+  assert.equal(localStorage.getItem(SOUND_KEY), 'off');
+  assert.equal(loadSoundEnabled(), false);
+  saveSoundEnabled(true);
+  assert.equal(localStorage.getItem(SOUND_KEY), 'on');
+  assert.equal(loadSoundEnabled(), true);
+  localStorage.setItem(SOUND_KEY, 'maybe');
+  assert.equal(loadSoundEnabled(), true);
 });

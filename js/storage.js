@@ -19,6 +19,12 @@ export const DEVICE_CODE_KEY = 'money.code.v1';
 export const ACCESS_CACHE_KEY = 'money.access.v1';
 export const SYNC_KEY = 'money.sync.v1';
 export const SCHEDULE_KEY = 'money.schedule.v1';
+export const FONT_SIZE_KEY = 'money.font.v1';
+export const SOUND_KEY = 'money.sound.v1';
+
+/** Размеры текста: мелкий (12), средний (14), крупный (16). */
+export const FONT_SIZES = ['small', 'medium', 'large'];
+export const DEFAULT_FONT_SIZE = 'medium';
 
 const LEGACY_PREFIX = 'kirill-finance.';
 const LEGACY_KEYS = {
@@ -270,6 +276,51 @@ export function saveTheme(theme) {
     localStorage.setItem(THEME_KEY, theme);
   } catch {
     /* игнорируем */
+  }
+}
+
+export function normalizeFontSize(value) {
+  return FONT_SIZES.includes(value) ? value : DEFAULT_FONT_SIZE;
+}
+
+/** Выбранный размер текста: 'small' | 'medium' | 'large' (по умолчанию 'medium'). */
+export function loadFontSize() {
+  try {
+    const value = localStorage.getItem(FONT_SIZE_KEY);
+    if (FONT_SIZES.includes(value)) return value;
+  } catch {
+    /* игнорируем */
+  }
+  return DEFAULT_FONT_SIZE;
+}
+
+export function saveFontSize(size) {
+  try {
+    localStorage.setItem(FONT_SIZE_KEY, normalizeFontSize(size));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Звуки включены по умолчанию; отключаются переключателем в настройках. */
+export function loadSoundEnabled() {
+  try {
+    const value = localStorage.getItem(SOUND_KEY);
+    if (value === 'on') return true;
+    if (value === 'off') return false;
+  } catch {
+    /* игнорируем */
+  }
+  return true;
+}
+
+export function saveSoundEnabled(enabled) {
+  try {
+    localStorage.setItem(SOUND_KEY, enabled ? 'on' : 'off');
+    return true;
+  } catch {
+    return false;
   }
 }
 
