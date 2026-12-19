@@ -39,7 +39,7 @@ function chunk(type, data) {
   return Buffer.concat([len, typeBuf, data, crcBuf]);
 }
 
-function encodePNG(width, height, rgba) {
+export function encodePNG(width, height, rgba) {
   const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(width, 0);
@@ -60,9 +60,10 @@ function encodePNG(width, height, rgba) {
   ]);
 }
 
-function decodePNG(file) {
-  const buf = fs.readFileSync(file);
-  if (buf.readUInt32BE(0) !== 0x89504e47) throw new Error('logo-source.png: не PNG');
+export function decodePNG(file) {
+  const name = Buffer.isBuffer(file) ? 'PNG' : path.basename(String(file));
+  const buf = Buffer.isBuffer(file) ? file : fs.readFileSync(file);
+  if (buf.readUInt32BE(0) !== 0x89504e47) throw new Error(`${name}: не PNG`);
   let pos = 8;
   let width = 0;
   let height = 0;
@@ -85,7 +86,7 @@ function decodePNG(file) {
     pos += 12 + len;
   }
   if (bitDepth !== 8 || interlace !== 0 || (colorType !== 2 && colorType !== 6)) {
-    throw new Error(`logo-source.png: неподдерживаемый формат (bitDepth=${bitDepth}, colorType=${colorType})`);
+    throw new Error(`${name}: неподдерживаемый формат (bitDepth=${bitDepth}, colorType=${colorType})`);
   }
   const channels = colorType === 6 ? 4 : 3;
   const raw = zlib.inflateSync(Buffer.concat(idat));
@@ -142,7 +143,7 @@ function lanczos(x, a) {
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
-function resample(img, outW, outH) {
+export function resample(img, outW, outH) {
   const srcW = img.width;
   const srcH = img.height;
   const a = 3;
@@ -223,7 +224,7 @@ function createCanvas(size) {
   return { width: size, height: size, data: Buffer.alloc(size * size * 4) };
 }
 
-function blendOver(dst, src, dx, dy) {
+export function blendOver(dst, src, dx, dy) {
   for (let y = 0; y < src.height; y += 1) {
     const ty = dy + y;
     if (ty < 0 || ty >= dst.height) continue;
@@ -244,7 +245,7 @@ function blendOver(dst, src, dx, dy) {
   }
 }
 
-function fillGradient(img, from, to) {
+export function fillGradient(img, from, to) {
   const [r1, g1, b1] = from;
   const [r2, g2, b2] = to;
   for (let y = 0; y < img.height; y += 1) {
@@ -278,19 +279,23 @@ function maskableIcon(master, size) {
   return canvas;
 }
 
-const master = decodePNG(SOURCE);
-const ICONS = [
-  ['icon-512.png', () => resample(master, 512, 512)],
-  ['icon-192.png', () => resample(master, 192, 192)],
-  ['icon-maskable-512.png', () => maskableIcon(master, 512)],
-  ['icon-maskable-192.png', () => maskableIcon(master, 192)],
-  ['apple-touch-icon.png', () => opaqueTile(master, 180)],
-  ['favicon-32.png', () => resample(master, 32, 32)],
-];
+const IS_MAIN = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 
-for (const [name, make] of ICONS) {
-  const img = make();
-  const png = encodePNG(img.width, img.height, img.data);
-  fs.writeFileSync(path.join(ICONS_DIR, name), png);
-  console.log(`${name}: ${img.width}x${img.height}, ${(png.length / 1024).toFixed(1)} КБ`);
+if (IS_MAIN) {
+  const master = decodePNG(SOURCE);
+  const ICONS = [
+    ['icon-512.png', () => resample(master, 512, 512)],
+    ['icon-192.png', () => resample(master, 192, 192)],
+    ['icon-maskable-512.png', () => maskableIcon(master, 512)],
+    ['icon-maskable-192.png', () => maskableIcon(master, 192)],
+    ['apple-touch-icon.png', () => opaqueTile(master, 180)],
+    ['favicon-32.png', () => resample(master, 32, 32)],
+  ];
+
+  for (const [name, make] of ICONS) {
+    const img = make();
+    const png = encodePNG(img.width, img.height, img.data);
+    fs.writeFileSync(path.join(ICONS_DIR, name), png);
+    console.log(`${name}: ${img.width}x${img.height}, ${(png.length / 1024).toFixed(1)} КБ`);
+  }
 }
