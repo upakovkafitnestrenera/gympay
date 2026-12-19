@@ -135,6 +135,7 @@ import {
   infoDurationMs,
   EDIT_AUTOCLOSE_MS,
   SETTINGS_HINT_MS,
+  INSTALL_REVEAL_MS,
   createOnboardingOverlay,
 } from './onboarding.js';
 import {
@@ -1160,21 +1161,115 @@ function updateSyncPanel() {
   }
 }
 
+function detectDeviceKind() {
+  const standalone = MODE_STANDALONE
+    || (typeof navigator !== 'undefined' && navigator.standalone === true);
+  if (standalone) return 'installed';
+  const ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
+  const platform = (typeof navigator !== 'undefined' && navigator.platform) || '';
+  const touch = (typeof navigator !== 'undefined' && navigator.maxTouchPoints) || 0;
+  const ios = /iPad|iPhone|iPod/i.test(ua) || (platform === 'MacIntel' && touch > 1);
+  if (ios) return /iPad/i.test(ua) || platform === 'MacIntel' ? 'ipad' : 'iphone';
+  if (/Android/i.test(ua)) return 'android';
+  return 'desktop';
+}
+
+const INSTALL_DEVICE_LABELS = {
+  installed: 'Приложение уже установлено на этом устройстве',
+  iphone: 'Определён телефон: iPhone — нажмите, чтобы добавить на экран',
+  ipad: 'Определён планшет: iPad — нажмите, чтобы добавить на экран',
+  android: 'Определён телефон: Android — нажмите, чтобы установить',
+  desktop: 'Определён компьютер — покажем, как установить на телефон',
+};
+
+let installIntroRevealed = false;
+let installRevealTimer = null;
+
 function updateInstallUi() {
-  const actions = $('installActions');
   const hint = $('installHint');
-  if (!actions || !hint) return;
-  if (MODE_STANDALONE) {
-    actions.hidden = true;
-    hint.textContent = 'Приложение уже установлено на это устройство и работает офлайн.';
-    return;
+  const cta = $('installCta');
+  const btn = $('installBigBtn');
+  const title = $('installBigTitle');
+  const label = $('installDeviceLabel');
+  const kind = detectDeviceKind();
+  if (title) title.textContent = kind === 'installed' ? 'ПРИЛОЖЕНИЕ УСТАНОВЛЕНО' : 'УСТАНОВИТЬ НА ТЕЛЕФОН';
+  if (label) label.textContent = INSTALL_DEVICE_LABELS[kind] || INSTALL_DEVICE_LABELS.desktop;
+  if (btn) {
+    btn.classList.toggle('is-installed', kind === 'installed');
+    btn.setAttribute('aria-label', kind === 'installed' ? 'Приложение уже установлено' : 'Установить на телефон');
   }
-  if (deferredInstallPrompt) {
-    actions.hidden = false;
-    hint.textContent = 'Установите Gym&Pay на экран телефона — приложение откроется как обычное и будет работать офлайн.';
+  if (cta && !cta.hidden) cta.classList.remove('is-installed');
+  if (hint) {
+    hint.textContent = kind === 'installed'
+      ? 'Приложение уже установлено на это устройство и работает офлайн.'
+      : 'Установка: большая кнопка «УСТАНОВИТЬ НА ТЕЛЕФОН» вверху настроек — приложение определит устройство и подскажет, как добавить его на экран.';
+  }
+}
+
+function clearInstallReveal() {
+  if (installRevealTimer) {
+    clearTimeout(installRevealTimer);
+    installRevealTimer = null;
+  }
+  const cta = $('installCta');
+  if (cta) cta.classList.remove('is-reveal');
+}
+
+function cancelInstallReveal() {
+  clearInstallReveal();
+}
+
+function showInstallHelp(kind) {
+  const dialog = $('installHelpDialog');
+  if (!dialog) return;
+  const title = $('installHelpTitle');
+  const deviceEl = $('installHelpDevice');
+  const stepsEl = $('installHelpSteps');
+  const noteEl = $('installHelpNote');
+  const ios = kind === 'iphone' || kind === 'ipad';
+  let steps;
+  let note = '';
+  if (ios) {
+    if (deviceEl) deviceEl.textContent = kind === 'ipad' ? 'Определён планшет: iPad' : 'Определён телефон: iPhone';
+    steps = [
+      'Нажмите «Поделиться» — квадрат со стрелкой вверх в нижней панели Safari.',
+      'Пролистайте меню и выберите «На экран „Домой“».',
+      'Нажмите «Добавить» — значок Gym&Pay появится на экране «Домой».',
+    ];
+    note = 'На iPhone установка выполняется через меню «Поделиться» в Safari.';
+  } else if (kind === 'android') {
+    if (deviceEl) deviceEl.textContent = 'Определён телефон: Android';
+    steps = [
+      'Нажмите меню ⋮ в правом верхнем углу браузера Chrome.',
+      'Выберите «Установить приложение» или «Добавить на главный экран».',
+      'Подтвердите установку — значок Gym&Pay появится на экране «Домой».',
+    ];
+    note = 'В других браузерах пункт может называться «Установить» или «На главный экран».';
   } else {
-    actions.hidden = true;
-    hint.textContent = 'Установка: в Chrome — меню ⋮ → «Установить приложение»; в Safari — «Поделиться» → «На экран „Домой“».';
+    if (deviceEl) deviceEl.textContent = 'Определён компьютер';
+    steps = [
+      'Откройте gym-pay.tech на телефоне (Android или iPhone).',
+      'Войдите по коду и нажмите в настройках большую кнопку «УСТАНОВИТЬ НА ТЕЛЕФОН».',
+      'Следуйте подсказке для вашего телефона. На компьютере в Chrome можно нажать значок установки в адресной строке или меню ⋮ → «Установить Gym&Pay».',
+    ];
+    note = 'На телефоне приложение устанавливается на экран «Домой» и работает как обычное приложение.';
+  }
+  if (title) title.textContent = 'Установка на телефон';
+  if (stepsEl) {
+    stepsEl.textContent = '';
+    for (const text of steps) {
+      const li = document.createElement('li');
+      li.textContent = text;
+      stepsEl.append(li);
+    }
+  }
+  if (noteEl) {
+    noteEl.textContent = note;
+    noteEl.hidden = !note;
+  }
+  if (!dialog.open) {
+    document.body.classList.add('modal-open');
+    dialog.showModal();
   }
 }
 
@@ -1189,10 +1284,29 @@ function refreshSettingsUi() {
   updateInstallUi();
 }
 
-function openSettings() {
+function openSettings({ revealInstall = false } = {}) {
   if (locked || settingsDialog.open) return;
   if (onboardingOverlay && onboardingOverlay.isActive()) onboardingOverlay.addHold('settings');
   refreshSettingsUi();
+  const cta = $('installCta');
+  clearInstallReveal();
+  if (cta) {
+    if (revealInstall && !installIntroRevealed) {
+      cta.hidden = true;
+      installRevealTimer = setTimeout(() => {
+        installRevealTimer = null;
+        installIntroRevealed = true;
+        if (!cta || !settingsDialog.open) return;
+        cta.hidden = false;
+        cta.classList.remove('is-reveal');
+        void cta.offsetWidth;
+        cta.classList.add('is-reveal');
+      }, INSTALL_REVEAL_MS);
+    } else {
+      installIntroRevealed = true;
+      cta.hidden = false;
+    }
+  }
   document.body.classList.add('modal-open');
   settingsDialog.showModal();
   try {
@@ -1207,6 +1321,7 @@ function closeSettings({ fromHistory = false, after = null } = {}) {
   const wasOpen = settingsDialog.open;
   const cleanupHistory = settingsHistoryPushed && !fromHistory;
   settingsHistoryPushed = false;
+  cancelInstallReveal();
   if (wasOpen) {
     document.body.classList.remove('modal-open');
     settingsDialog.close();
@@ -1220,6 +1335,7 @@ function closeSettings({ fromHistory = false, after = null } = {}) {
 }
 
 settingsDialog.addEventListener('close', () => {
+  cancelInstallReveal();
   document.body.classList.remove('modal-open');
   if (onboardingOverlay) onboardingOverlay.removeHold('settings');
   if (settingsHistoryPushed) {
@@ -1247,6 +1363,7 @@ settingsDialog.addEventListener('click', (event) => {
 window.addEventListener('popstate', () => {
   if (settingsDialog.open) {
     settingsHistoryPushed = false;
+    cancelInstallReveal();
     document.body.classList.remove('modal-open');
     settingsDialog.close();
     if (onboardingOverlay) onboardingOverlay.removeHold('settings');
@@ -1338,18 +1455,47 @@ $('instructionsBack').addEventListener('click', () => {
   }
 });
 
-$('installBtn').addEventListener('click', async () => {
-  const promptEvent = deferredInstallPrompt;
-  if (!promptEvent) return;
-  deferredInstallPrompt = null;
-  try {
-    promptEvent.prompt();
-    await promptEvent.userChoice;
-  } catch {
-    /* установка недоступна — покажем подсказку */
+async function handleInstallBigClick() {
+  const kind = detectDeviceKind();
+  if (kind === 'installed') {
+    toast('Приложение уже установлено на этом устройстве');
+    return;
   }
-  updateInstallUi();
-});
+  if (deferredInstallPrompt) {
+    const promptEvent = deferredInstallPrompt;
+    deferredInstallPrompt = null;
+    try {
+      await promptEvent.prompt();
+      const choice = await promptEvent.userChoice;
+      updateInstallUi();
+      if (choice && choice.outcome === 'accepted') {
+        toast('Устанавливаем приложение…');
+        return;
+      }
+    } catch {
+      updateInstallUi();
+      showInstallHelp(kind);
+      return;
+    }
+    updateInstallUi();
+    return;
+  }
+  showInstallHelp(kind);
+}
+
+$('installBigBtn').addEventListener('click', handleInstallBigClick);
+
+const installHelpDialog = $('installHelpDialog');
+if (installHelpDialog) {
+  installHelpDialog.addEventListener('click', (event) => {
+    if (event.target === installHelpDialog) installHelpDialog.close();
+  });
+  installHelpDialog.addEventListener('close', () => {
+    if (!settingsDialog.open) document.body.classList.remove('modal-open');
+  });
+  const okBtn = $('installHelpOk');
+  if (okBtn) okBtn.addEventListener('click', () => installHelpDialog.close());
+}
 
 window.addEventListener('beforeinstallprompt', (event) => {
   event.preventDefault();
@@ -1360,6 +1506,7 @@ window.addEventListener('beforeinstallprompt', (event) => {
 window.addEventListener('appinstalled', () => {
   deferredInstallPrompt = null;
   updateInstallUi();
+  toast('Приложение установлено');
 });
 
 /* ------------------------------ РАСПИСАНИЕ ------------------------------ */
@@ -2193,10 +2340,12 @@ const OB_TEXT = {
   trainFinish: 'Отметьте все проведённые тренировки и перейдите в КОНТРАКТЫ.',
   contractsPeriod: 'Выберите диапазон дат.',
   contractsView: 'Просмотрите данные за выбранный период.',
+  scheduleTab: 'Перейдите в РАСПИСАНИЕ.',
   scheduleIntro:
     'Здесь ваше личное расписание: нажмите на свободный слот, чтобы добавить событие. Листайте свайпом, переключайте день, неделю и месяц, а часы сетки настройте в шестерёнке.',
+  settingsTab: 'Откройте НАСТРОЙКИ.',
   settingsHint:
-    'Здесь оформление и размер текста, часы календаря, звуки, резервная копия, синхронизация, инструкция и выход на этом устройстве.',
+    'Здесь оформление и размер текста, часы календаря, звуки, резервная копия, синхронизация, инструкция, установка на телефон и выход на этом устройстве.',
 };
 
 const PAY_FIELD_STEPS = ['pay_name', 'pay_amount', 'pay_format', 'pay_date', 'pay_confirm'];
@@ -2465,6 +2614,15 @@ function buildOnboardingConfig(step) {
           scheduleOnboardingRefresh();
         },
       };
+    case 'schedule_tab':
+      return {
+        key: step,
+        mode: 'free',
+        pulse: true,
+        resolveTarget: navTarget('schedule'),
+        placement: 'nav',
+        card: { text: OB_TEXT.scheduleTab },
+      };
     case 'schedule_intro':
       return {
         key: step,
@@ -2479,6 +2637,15 @@ function buildOnboardingConfig(step) {
           updateOnboardingOverlay();
         },
       };
+    case 'settings_tab':
+      return {
+        key: step,
+        mode: 'free',
+        pulse: true,
+        resolveTarget: () => $('settingsToggle'),
+        placement: 'top',
+        card: { text: OB_TEXT.settingsTab },
+      };
     case 'settings_hint':
       return {
         key: step,
@@ -2491,7 +2658,7 @@ function buildOnboardingConfig(step) {
           if (onboardingState.step !== 'settings_hint') return;
           applyOnboardingState(completeSettingsHint(onboardingState));
           onboardingOverlay.hide();
-          if (!settingsDialog.open) openSettings();
+          if (!settingsDialog.open) openSettings({ revealInstall: true });
         },
       };
     default:

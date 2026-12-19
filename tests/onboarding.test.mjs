@@ -4,6 +4,7 @@ import {
   ONBOARDING_VERSION,
   EDIT_AUTOCLOSE_MS,
   SETTINGS_HINT_MS,
+  INSTALL_REVEAL_MS,
   CARD_REVEAL_MS,
   CARD_LEAVE_MS,
   infoDurationMs,
@@ -69,6 +70,7 @@ test('тайминги: информационное окно 1,6 с + 0,05 с �
   assert.equal(infoDurationMs('x'.repeat(200)), 4500);
   assert.equal(SETTINGS_HINT_MS, 3000);
   assert.equal(EDIT_AUTOCLOSE_MS, 3000);
+  assert.equal(INSTALL_REVEAL_MS, 2000);
   assert.ok(CARD_REVEAL_MS > 0 && CARD_LEAVE_MS > 0);
 });
 
@@ -114,14 +116,46 @@ test('доступы в начале обучения: открыты тольк
   assert.equal(stepPage('train_finish'), 'trainings');
   assert.equal(stepPage('train_vedenie'), 'trainings');
   assert.equal(stepPage('contracts_period'), 'contracts');
+  assert.equal(stepPage('contracts_view'), 'contracts');
+  assert.equal(stepPage('schedule_tab'), 'contracts');
   assert.equal(stepPage('schedule_intro'), 'schedule');
+  assert.equal(stepPage('settings_tab'), 'schedule');
   assert.equal(stepPage('settings_hint'), null);
   assert.equal(isPaymentsStep('pay_edit'), true);
   assert.equal(isTrainingStep('train_date'), true);
   assert.equal(isContractsStep('contracts_view'), true);
   assert.equal(isFreeStep('pay_more'), true);
   assert.equal(isFreeStep('train_finish'), true);
+  assert.equal(isFreeStep('schedule_tab'), true);
+  assert.equal(isFreeStep('settings_tab'), true);
   assert.equal(isFreeStep('pay_status'), false);
+});
+
+test('normalizeOnboardingState: незавершённое обучение продолжается с этапа расписания/настроек', () => {
+  // Старое состояние после контрактов без шага — переходим к подсветке РАСПИСАНИЯ.
+  const afterContracts = normalizeOnboardingState({
+    step: null,
+    lessons: { payDone: true, trainDone: true, contractsDone: true, scheduleIntroSeen: false, settingsHintSeen: false },
+  });
+  assert.equal(afterContracts.step, 'schedule_tab');
+  assert.equal(afterContracts.done, false);
+
+  // После окна расписания без шага — переходим к подсветке шестерёнки.
+  const afterSchedule = normalizeOnboardingState({
+    step: null,
+    lessons: { payDone: true, trainDone: true, contractsDone: true, scheduleIntroSeen: true, settingsHintSeen: false },
+  });
+  assert.equal(afterSchedule.step, 'settings_tab');
+  assert.equal(afterSchedule.done, false);
+
+  // Всё пройдено — шаг не восстанавливается.
+  const finished = normalizeOnboardingState({
+    step: null,
+    done: true,
+    lessons: { payDone: true, trainDone: true, contractsDone: true, scheduleIntroSeen: true, settingsHintSeen: true },
+  });
+  assert.equal(finished.step, null);
+  assert.equal(finished.done, true);
 });
 
 test('сценарий оплаты: шаги по цепочке, доступ к ТРЕНИРОВКАМ открывает pay_more', () => {
@@ -172,26 +206,29 @@ test('ТРЕНИРОВКИ → КОНТРАКТЫ → РАСПИСАНИЕ → �
   s = completeContractsPeriod(s);
   assert.equal(s.step, 'contracts_view');
   s = completeContractsView(s);
-  assert.equal(s.step, null);
+  assert.equal(s.step, 'schedule_tab');
   assert.equal(s.lessons.contractsDone, true);
-  // Сразу открываются РАСПИСАНИЕ и шестерёнка настроек.
+  // После окон КОНТРАКТОВ подсвечивается вкладка РАСПИСАНИЕ; шестерёнка ещё закрыта.
   assert.equal(isPageAllowed(s, 'schedule'), true);
-  assert.equal(isPageAllowed(s, 'instructions'), true);
-  assert.equal(isGearUnlocked(s), true);
+  assert.equal(isPageAllowed(s, 'instructions'), false);
+  assert.equal(isGearUnlocked(s), false);
   assert.equal(needsScheduleIntro(s), true);
-  assert.equal(needsSettingsHint(s), true);
+  assert.equal(needsSettingsHint(s), false);
   assert.equal(isOnboardingDone(s), false);
 
-  // Первое открытие РАСПИСАНИЯ — окно о возможностях.
+  // Переход в РАСПИСАНИЕ — окно о возможностях.
   s = enterOnboardingPage(s, 'schedule');
   assert.equal(s.step, 'schedule_intro');
   s = completeScheduleIntro(s);
-  assert.equal(s.step, null);
+  assert.equal(s.step, 'settings_tab');
   assert.equal(s.lessons.scheduleIntroSeen, true);
   assert.equal(isOnboardingDone(s), false);
-
-  // Первое нажатие шестерёнки — подсказка на 3 секунды, затем настройки.
+  // После окна РАСПИСАНИЯ открывается шестерёнка НАСТРОЕК.
+  assert.equal(isPageAllowed(s, 'instructions'), true);
+  assert.equal(isGearUnlocked(s), true);
   assert.equal(needsSettingsHint(s), true);
+
+  // Нажатие шестерёнки — подсказка на 3 секунды, затем настройки.
   s = startSettingsHint(s);
   assert.equal(s.step, 'settings_hint');
   assert.equal(isOnboardingDone(s), false);
@@ -228,9 +265,15 @@ test('ветка «только ведение»: окно в ТРЕНИРОВК
   assert.equal(vedenie.lessons.trainVedenieSeen, true);
   assert.equal(vedenie.step, 'contracts_period');
   let done = completeContractsView(completeContractsPeriod(vedenie));
+  assert.equal(done.step, 'schedule_tab');
   assert.equal(isOnboardingDone(done), false);
-  done = completeScheduleIntro(enterOnboardingPage(done, 'schedule'));
-  done = completeSettingsHint(startSettingsHint(done));
+  done = enterOnboardingPage(done, 'schedule');
+  assert.equal(done.step, 'schedule_intro');
+  done = completeScheduleIntro(done);
+  assert.equal(done.step, 'settings_tab');
+  done = startSettingsHint(done);
+  assert.equal(done.step, 'settings_hint');
+  done = completeSettingsHint(done);
   assert.equal(isOnboardingDone(done), true);
   // Урок «только ведение» засчитан: без тренировочных форматов обучение не повторяется.
   assert.equal(enterOnboardingPage(done, 'trainings', { hasTrainingPayments: false }).step, null);
@@ -249,14 +292,18 @@ test('ветка «только ведение»: окно в ТРЕНИРОВК
   // А если тренировочный формат добавили ДО завершения (КОНТРАКТЫ уже пройдены, обучение завершено не полностью):
   let partial = completeContractsView(completeContractsPeriod(enterOnboardingPage(s, 'contracts')));
   assert.equal(isOnboardingDone(partial), false);
+  assert.equal(partial.step, 'schedule_tab');
   partial = enterOnboardingPage(partial, 'trainings', { hasTrainingPayments: true });
   assert.equal(partial.step, 'train_mark');
   assert.equal(partial.lessons.contractsDone, true);
-  // КОНТРАКТЫ уже пройдены — после шкалы сразу к данным, без повторного обучения контрактам.
+  // КОНТРАКТЫ уже пройдены — после шкалы снова возвращаемся к РАСПИСАНИЮ, без повторного обучения контрактам.
   partial = completeTrainDate(completeTrainMark(partial));
   partial = enterOnboardingPage(partial, 'contracts');
   assert.equal(partial.lessons.trainDone, true);
-  assert.equal(partial.step, null);
+  assert.equal(partial.step, 'schedule_tab');
+  assert.equal(isGearUnlocked(partial), false);
+  partial = completeScheduleIntro(enterOnboardingPage(partial, 'schedule'));
+  assert.equal(partial.step, 'settings_tab');
   assert.equal(isGearUnlocked(partial), true);
 });
 
@@ -282,11 +329,15 @@ test('восстановление после перезагрузки: launchPa
     completeTrainDate(train),
     'contracts',
   )));
-  assert.equal(launchPage(contracts, { lastPage: 'payments' }), 'payments');
-  assert.equal(fallbackPage(contracts, { lastPage: 'payments' }), 'payments');
-  assert.equal(launchPage(completeScheduleIntro(enterOnboardingPage(contracts, 'schedule'))), 'trainings');
+  assert.equal(contracts.step, 'schedule_tab');
+  assert.equal(launchPage(contracts, { lastPage: 'payments' }), 'contracts');
+  assert.equal(fallbackPage(contracts, { lastPage: 'payments' }), 'contracts');
+  const afterSchedule = completeScheduleIntro(enterOnboardingPage(contracts, 'schedule'));
+  assert.equal(afterSchedule.step, 'settings_tab');
+  assert.equal(launchPage(afterSchedule, { lastPage: 'payments' }), 'schedule');
+  assert.equal(fallbackPage(afterSchedule, { lastPage: 'payments' }), 'schedule');
   // Незавершённая подсказка настроек не привязывает к странице — возвращаемся на последнюю.
-  assert.equal(launchPage(startSettingsHint(contracts), { lastPage: 'schedule' }), 'schedule');
+  assert.equal(launchPage(startSettingsHint(afterSchedule), { lastPage: 'schedule' }), 'schedule');
 });
 
 test('закрытая страница во время обучения перенаправляется на допустимую', () => {
@@ -306,6 +357,8 @@ test('ветка «только ведение» без добавления т�
   s = enterOnboardingPage(s, 'contracts');
   assert.equal(s.step, 'contracts_period');
   s = completeContractsView(completeContractsPeriod(s));
+  assert.equal(s.step, 'schedule_tab');
   assert.equal(isPageAllowed(s, 'schedule'), true);
+  assert.equal(isGearUnlocked(s), false);
   assert.equal(needsScheduleIntro(s), true);
 });

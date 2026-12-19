@@ -5,6 +5,7 @@ export const CARD_REVEAL_MS = 280;
 export const CARD_LEAVE_MS = 200;
 export const EDIT_AUTOCLOSE_MS = 3000;
 export const SETTINGS_HINT_MS = 3000;
+export const INSTALL_REVEAL_MS = 2000;
 export const INFO_BASE_MS = 1600;
 export const INFO_PER_CHAR_MS = 50;
 export const INFO_MIN_MS = 2000;
@@ -16,7 +17,15 @@ export const LESSON_KEYS = ['payDone', 'trainDone', 'trainVedenieSeen', 'contrac
 const PAY_STEPS = ['pay_name', 'pay_amount', 'pay_format', 'pay_date', 'pay_confirm', 'pay_status', 'pay_edit', 'pay_more'];
 const TRAIN_STEPS = ['train_mark', 'train_date', 'train_finish', 'train_vedenie'];
 const CONTRACT_STEPS = ['contracts_period', 'contracts_view'];
-const ALL_STEPS = [...PAY_STEPS, ...TRAIN_STEPS, ...CONTRACT_STEPS, 'schedule_intro', 'settings_hint'];
+const ALL_STEPS = [
+  ...PAY_STEPS,
+  ...TRAIN_STEPS,
+  ...CONTRACT_STEPS,
+  'schedule_tab',
+  'schedule_intro',
+  'settings_tab',
+  'settings_hint',
+];
 
 /** Длительность информационной карточки: 1,6 с + 0,05 с × знак, от 2,0 до 4,5 с. */
 export function infoDurationMs(text) {
@@ -68,6 +77,13 @@ export function normalizeOnboardingState(raw) {
   if (state.step === null && !state.lessons.payDone && !state.done) {
     state.step = 'pay_name';
   }
+  normalizeDone(state);
+  // Незавершённое обучение без активного шага продолжается с ближайшего этапа
+  // (например, после обновления старой версии или если шаг не сохранился).
+  if (!state.done && state.step === null) {
+    if (state.lessons.contractsDone && !state.lessons.scheduleIntroSeen) state.step = 'schedule_tab';
+    else if (state.lessons.scheduleIntroSeen && !state.lessons.settingsHintSeen) state.step = 'settings_tab';
+  }
   return normalizeDone(state);
 }
 
@@ -91,12 +107,19 @@ export function stepPage(step) {
   if (PAY_STEPS.includes(step)) return 'payments';
   if (TRAIN_STEPS.includes(step)) return 'trainings';
   if (CONTRACT_STEPS.includes(step)) return 'contracts';
-  if (step === 'schedule_intro') return 'schedule';
+  if (step === 'schedule_tab') return 'contracts';
+  if (step === 'schedule_intro' || step === 'settings_tab') return 'schedule';
   return null;
 }
 
 export function isFreeStep(step) {
-  return step === 'pay_more' || step === 'train_finish' || step === 'train_vedenie';
+  return (
+    step === 'pay_more' ||
+    step === 'train_finish' ||
+    step === 'train_vedenie' ||
+    step === 'schedule_tab' ||
+    step === 'settings_tab'
+  );
 }
 
 function contractsReachable(state) {
@@ -117,13 +140,14 @@ export function isPageAllowed(state, page) {
   if (page === 'payments') return true;
   if (page === 'trainings') return s.step === 'pay_more' || s.lessons.payDone;
   if (page === 'contracts') return contractsReachable(s);
-  if (page === 'schedule' || page === 'instructions') return s.lessons.contractsDone;
+  if (page === 'schedule') return s.lessons.contractsDone;
+  if (page === 'instructions') return s.lessons.scheduleIntroSeen;
   return false;
 }
 
 export function isGearUnlocked(state) {
   const s = normalizeOnboardingState(state);
-  return Boolean(s.done || s.lessons.contractsDone);
+  return Boolean(s.done || s.lessons.scheduleIntroSeen);
 }
 
 export function needsScheduleIntro(state) {
@@ -198,11 +222,17 @@ export function completeContractsPeriod(state) {
 }
 
 export function completeContractsView(state) {
-  return patchState(state, { lessons: { contractsDone: true }, step: null });
+  const next = cloneOnboardingState(state);
+  next.lessons.contractsDone = true;
+  next.step = next.lessons.scheduleIntroSeen ? (next.lessons.settingsHintSeen ? null : 'settings_tab') : 'schedule_tab';
+  return normalizeDone(next);
 }
 
 export function completeScheduleIntro(state) {
-  return patchState(state, { lessons: { scheduleIntroSeen: true }, step: null });
+  const next = cloneOnboardingState(state);
+  next.lessons.scheduleIntroSeen = true;
+  next.step = next.lessons.settingsHintSeen ? null : 'settings_tab';
+  return normalizeDone(next);
 }
 
 export function completeSettingsHint(state) {
@@ -239,15 +269,24 @@ export function enterOnboardingPage(state, page, { hasTrainingPayments = false }
       }
     }
   } else if (page === 'contracts') {
+    const afterContracts = () => {
+      if (!next.lessons.scheduleIntroSeen) return 'schedule_tab';
+      if (!next.lessons.settingsHintSeen) return 'settings_tab';
+      return null;
+    };
     if (next.step === 'train_finish') {
       next.lessons.trainDone = true;
-      next.step = next.lessons.contractsDone ? null : 'contracts_period';
+      next.step = next.lessons.contractsDone ? afterContracts() : 'contracts_period';
     } else if (next.step === 'train_vedenie') {
       next.lessons.trainVedenieSeen = true;
-      next.step = next.lessons.contractsDone ? null : 'contracts_period';
+      next.step = next.lessons.contractsDone ? afterContracts() : 'contracts_period';
     }
   } else if (page === 'schedule') {
-    if (next.lessons.contractsDone && !next.lessons.scheduleIntroSeen && next.step === null) {
+    if (
+      next.lessons.contractsDone &&
+      !next.lessons.scheduleIntroSeen &&
+      (next.step === null || next.step === 'schedule_tab')
+    ) {
       next.step = 'schedule_intro';
     }
   }
