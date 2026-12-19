@@ -3204,17 +3204,28 @@ body.paywall-open .bottom-nav {
 
 .paywall-card {
   width: 100%;
-  max-width: 390px;
+  max-width: 404px;
   max-height: 100%;
   margin: auto;
-  padding: 20px 16px 14px;
+  padding: 16px 12px 10px;
   overflow-y: auto;
-  border: 1px solid var(--border-strong);
-  border-radius: 22px;
+  border: 1px solid rgba(255, 190, 120, 0.26);
+  border-radius: 24px;
   background: var(--surface-solid);
-  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(255, 100, 0, 0.08), 0 0 64px rgba(255, 100, 0, 0.13);
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.66), 0 0 0 1px rgba(255, 100, 0, 0.08), 0 0 68px rgba(255, 100, 0, 0.15);
   text-align: center;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(180, 200, 230, 0.35) transparent;
   animation: paywall-in 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.paywall-card::-webkit-scrollbar {
+  width: 6px;
+}
+
+.paywall-card::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: rgba(180, 200, 230, 0.32);
 }
 
 @keyframes paywall-in {
@@ -3229,14 +3240,22 @@ body.paywall-open .bottom-nav {
 }
 
 .paywall-logo {
-  width: 64px;
-  height: 64px;
-  border-radius: 17px;
+  width: 58px;
+  height: 58px;
+  border-radius: 16px;
   box-shadow: 0 10px 28px rgba(255, 100, 0, 0.26), 0 3px 10px rgba(0, 0, 0, 0.4);
 }
 
+.paywall-eyebrow {
+  margin: 10px 0 2px;
+  color: var(--muted);
+  font-size: calc(11.5px * var(--font-scale));
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
 .paywall-title {
-  margin: 12px 0 5px;
+  margin: 2px 0 5px;
   color: var(--text);
   font-size: calc(20px * var(--font-scale));
   font-weight: 800;
@@ -3245,129 +3264,345 @@ body.paywall-open .bottom-nav {
 }
 
 .paywall-sub {
-  margin: 0 0 14px;
+  max-width: 320px;
+  margin: 0 auto 12px;
   color: var(--muted);
-  font-size: calc(12.5px * var(--font-scale));
+  font-size: calc(12px * var(--font-scale));
   line-height: 1.4;
 }
 
+/* Тарифы — вертикальный новогодний триптих: небо → сугробы и верхушка ёлки → низ ёлки. */
 .paywall-plans {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-  margin-bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-bottom: 4px;
+  text-align: left;
 }
 
 .paywall-plan {
   position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-  min-width: 0;
-  min-height: 80px;
-  padding: 9px 10px 8px;
-  border: 1px solid var(--border-strong);
-  border-radius: 14px;
-  background: var(--surface-2);
-  color: var(--text);
-  font-family: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease, transform 0.12s ease;
+  overflow: hidden;
+  border: 1px solid rgba(190, 215, 255, 0.2);
+  border-radius: 18px;
+  background: #0b1430;
+  color: #f4f8ff;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.34);
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
 }
 
-.paywall-plan:active {
-  transform: scale(0.98);
+.paywall-plan.is-6m {
+  border-color: rgba(190, 215, 255, 0.27);
+}
+
+.paywall-plan.is-12m {
+  border-color: rgba(255, 196, 120, 0.38);
 }
 
 .paywall-plan.is-selected {
-  border-color: var(--accent);
-  background: linear-gradient(155deg, rgba(255, 100, 0, 0.2), rgba(255, 100, 0, 0.05) 62%), var(--surface-2);
-  box-shadow: 0 0 0 1px rgba(255, 100, 0, 0.38), 0 10px 26px rgba(255, 100, 0, 0.18);
+  border-color: #ff8a3d;
+  box-shadow: 0 0 0 2px rgba(255, 100, 0, 0.42), 0 12px 30px rgba(255, 100, 0, 0.24);
 }
 
-.paywall-plan-top {
+.paywall-plan-art {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+}
+
+.paywall-plan-art::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(4, 8, 18, 0.08) 0%, rgba(4, 8, 18, 0.34) 42%, rgba(4, 8, 18, 0.68) 100%);
+}
+
+.paywall-plan.is-3m .paywall-plan-art {
+  background: linear-gradient(180deg, #08142e 0%, #142951 52%, #314a78 100%);
+}
+
+.paywall-plan.is-6m .paywall-plan-art {
+  background: linear-gradient(180deg, #0b1a38 0%, #1a355f 45%, #93b0d8 100%);
+}
+
+.paywall-plan.is-12m .paywall-plan-art {
+  background: linear-gradient(180deg, #0c1c3c 0%, #17325b 38%, #2c4d78 70%, #d9e7fa 100%);
+}
+
+.paywall-art-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.paywall-plan-content {
+  position: relative;
+  z-index: 2;
+  padding: 11px 12px;
+}
+
+.paywall-plan-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 4px;
-  width: 100%;
+  gap: 8px;
+  min-height: 22px;
 }
 
 .paywall-plan-name {
-  color: var(--text);
-  font-size: calc(12.5px * var(--font-scale));
-  font-weight: 700;
-  white-space: nowrap;
+  color: #ffffff;
+  font-size: calc(16px * var(--font-scale));
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  line-height: 1.15;
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.35);
 }
 
 .paywall-badge {
+  position: relative;
+  display: inline-flex;
   flex: none;
-  padding: 2px 5px;
+  align-items: center;
+  justify-content: center;
+  padding: 3px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.3);
   border-radius: 999px;
-  background: var(--accent);
-  color: var(--accent-contrast);
-  font-size: calc(8.5px * var(--font-scale));
+  background: rgba(8, 18, 42, 0.68);
+  color: #ffffff;
+  font-size: calc(11px * var(--font-scale));
   font-weight: 800;
-  letter-spacing: 0.04em;
   line-height: 1.25;
+}
+
+.paywall-badge.is-holiday {
+  margin-top: 4px;
+  border-color: rgba(255, 224, 160, 0.72);
+  background: linear-gradient(135deg, #e23a3a, #a4121a);
+  color: #fff8f2;
+  box-shadow: 0 4px 12px rgba(164, 18, 26, 0.45);
+}
+
+.paywall-hat {
+  position: absolute;
+  top: -11px;
+  right: -6px;
+  width: 24px;
+  height: 18px;
+  pointer-events: none;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.35));
+  transform: rotate(8deg);
+}
+
+.paywall-santa-hat {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.paywall-holiday-note {
+  margin-top: 3px;
+  color: #ffd89b;
+  font-size: calc(10.5px * var(--font-scale));
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.4);
+}
+
+.paywall-price-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  margin-top: 3px;
+}
+
+.paywall-price-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.paywall-per-label {
+  color: rgba(215, 228, 250, 0.78);
+  font-size: calc(9.5px * var(--font-scale));
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  line-height: 1.15;
+  text-transform: uppercase;
 }
 
 .paywall-plan-price {
-  color: var(--text);
-  font-size: calc(18px * var(--font-scale));
+  color: #ffffff;
+  font-size: calc(30px * var(--font-scale));
   font-weight: 800;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.02em;
+  line-height: 1.02;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+  white-space: nowrap;
+}
+
+.paywall-saving-pill {
+  flex: none;
+  margin-bottom: 3px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: #7ee2a8;
+  color: #062814;
+  font-size: calc(10.5px * var(--font-scale));
+  font-weight: 800;
   line-height: 1.2;
   white-space: nowrap;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.25);
 }
 
-.paywall-plan-per {
-  color: var(--muted);
-  font-size: calc(9.5px * var(--font-scale));
-  font-weight: 600;
-  line-height: 1.25;
-  white-space: nowrap;
+.paywall-meter {
+  height: 5px;
+  margin: 8px 0 9px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
 }
 
-.paywall-cta,
-.paywall-check {
-  width: 100%;
-  height: 46px;
+.paywall-meter > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #ff9a3d, #ff6400);
+}
+
+.paywall-plan.is-12m .paywall-meter > span {
+  background: linear-gradient(90deg, #ffd66b, #ff8a3d);
+}
+
+.paywall-breakdown {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-bottom: 9px;
+  padding: 8px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 12px;
+  background: rgba(5, 10, 22, 0.64);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
 }
 
-.paywall-cta {
-  font-size: calc(15px * var(--font-scale));
+.paywall-breakdown-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  font-size: calc(11.5px * var(--font-scale));
+  line-height: 1.3;
 }
 
-.paywall-check {
-  margin-top: 8px;
+.paywall-breakdown-row + .paywall-breakdown-row {
+  padding-top: 5px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.paywall-breakdown-label {
+  color: rgba(210, 224, 247, 0.8);
+  font-weight: 600;
+}
+
+.paywall-breakdown-value {
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  color: #ffffff;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.paywall-breakdown-value b {
+  color: #ffffff;
+  font-weight: 800;
+}
+
+.paywall-old-price {
+  color: rgba(210, 224, 247, 0.55);
+  font-weight: 600;
+  text-decoration: line-through;
+}
+
+.paywall-breakdown-value.is-saving {
+  color: #7ee2a8;
+  font-weight: 800;
+}
+
+.paywall-breakdown-value.is-muted {
+  color: rgba(210, 224, 247, 0.6);
+  font-weight: 600;
+}
+
+.paywall-pick-btn {
+  display: block;
+  width: 100%;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 1px solid rgba(255, 180, 110, 0.55);
+  border-radius: 12px;
+  background: linear-gradient(135deg, #ff7a24, #ff6400);
+  color: #1b0d02;
+  font-family: inherit;
+  font-size: calc(12px * var(--font-scale));
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  cursor: pointer;
+  box-shadow: 0 6px 18px rgba(255, 100, 0, 0.28);
+  transition: transform 0.12s ease, background-color 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.paywall-pick-btn:active {
+  transform: scale(0.985);
+}
+
+.paywall-plan.is-selected .paywall-pick-btn {
+  border-color: #ffb066;
+  background: rgba(6, 11, 22, 0.62);
+  color: #ffd9b8;
+  box-shadow: none;
+}
+
+.paywall-footer {
+  position: sticky;
+  bottom: -10px;
+  z-index: 5;
+  margin: 8px -12px -10px;
+  padding: 8px 12px calc(10px + env(safe-area-inset-bottom, 0px));
+  background: linear-gradient(180deg, rgba(17, 21, 29, 0) 0%, var(--surface-solid) 26%);
 }
 
 .paywall-note {
-  min-height: 32px;
-  margin: 10px 0 2px;
+  margin: 0 0 7px;
+  padding: 0 4px;
   color: var(--muted);
   font-size: calc(11px * var(--font-scale));
   line-height: 1.4;
+  text-align: center;
 }
 
-.paywall-link {
-  padding: 6px 8px;
-  border: 0;
-  background: none;
-  color: var(--muted);
-  font-family: inherit;
-  font-size: calc(12px * var(--font-scale));
-  font-weight: 600;
-  text-decoration: underline;
-  cursor: pointer;
-}
-
-.paywall-link:active {
+.paywall .paywall-check {
+  width: 100%;
+  height: 44px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--surface-2);
   color: var(--text);
+  font-size: calc(13px * var(--font-scale));
+  font-weight: 700;
+  box-shadow: none;
+}
+
+.paywall .paywall-check:disabled {
+  opacity: 0.6;
 }
 
 /* ============================ Доступы владельца ============================ */

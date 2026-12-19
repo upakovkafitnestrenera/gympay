@@ -274,8 +274,8 @@
         <h2 class="help-title">ПОДПИСКА</h2>
         <ul class="help-list">
           <li>Первое включение кода запускает тестовый период — 3 дня (72 часа).</li>
-          <li>Когда тестовый период заканчивается, открывается окно выбора тарифа: 1 месяц, 3 месяца, 6 месяцев или 12 месяцев. Пока окно открыто, остальное приложение недоступно.</li>
-          <li>Выберите тариф и нажмите «Связаться в Telegram» — откроется чат с готовым сообщением. После оплаты доступ открывается автоматически; если уже оплатили, нажмите «Проверить доступ» или откройте приложение заново.</li>
+          <li>Когда тестовый период заканчивается, открывается окно «Понравилось приложение?» с тремя тарифами: 3 месяца (900 в месяц, итого 2 700, без скидки), 6 месяцев (765 в месяц, итого 4 590 вместо 5 400, скидка 15%, выгода 810), 12 месяцев (540 в месяц, итого 6 480 вместо 10 800, скидка до Нового года 40%, выгода 4 320). Пока окно открыто, остальное приложение недоступно.</li>
+          <li>Нажмите «ВЫБРАТЬ ТАРИФ» на нужном блоке — откроется Telegram с готовым сообщением (тариф, итоговая сумма и ваш код). После оплаты владелец открывает доступ. Вернувшись в приложение, нажмите «Проверить доступ»: если доступ открыт — окно исчезнет; если ещё нет — снова откроется Telegram.</li>
           <li>Подписку можно продлить заранее — срок добавится к текущему окончанию.</li>
           <li>Статус и срок доступа видны в настройках, в разделе «Доступ».</li>
           <li>Без интернета приложение работает до конца оплаченного или тестового срока; после его окончания появится окно выбора тарифа.</li>
@@ -693,7 +693,6 @@
         <span class="block-field">
           <select class="inp inp-block block-select" id="accessPlan" aria-label="тариф">
             <option value="">Только тестовый период</option>
-            <option value="1m">1 месяц</option>
             <option value="3m">3 месяца</option>
             <option value="6m">6 месяцев</option>
             <option value="12m">12 месяцев</option>
@@ -751,14 +750,15 @@
   <!-- Банер окончания тестового периода или подписки -->
   <div class="paywall" id="paywall" role="dialog" aria-modal="true" aria-labelledby="paywallTitle" hidden>
     <div class="paywall-card">
-      <img class="paywall-logo" src="icons/logo-source.png" width="64" height="64" alt="">
-      <h2 class="paywall-title" id="paywallTitle">Доступ к Gym&amp;Pay</h2>
-      <p class="paywall-sub" id="paywallSub">Пробный период завершён. Выберите тариф — доступ откроется после оплаты.</p>
-      <div class="paywall-plans" id="paywallPlans" role="radiogroup" aria-label="Тариф"></div>
-      <button type="button" class="btn btn-primary paywall-cta" id="paywallCta">Связаться в Telegram</button>
-      <button type="button" class="btn btn-ghost paywall-check" id="paywallCheck">Проверить доступ</button>
-      <p class="paywall-note" id="paywallNote">После оплаты доступ откроется автоматически. Если уже оплатили — нажмите «Проверить доступ».</p>
-      <button type="button" class="paywall-link" id="paywallSwitchCode">Ввести другой код</button>
+      <img class="paywall-logo" src="icons/logo-source.png" width="58" height="58" alt="">
+      <p class="paywall-eyebrow" id="paywallEyebrow">Пробный период завершён.</p>
+      <h2 class="paywall-title" id="paywallTitle">Понравилось приложение?</h2>
+      <p class="paywall-sub" id="paywallSub">Все ваши записи сохранены. Выберите тариф, чтобы продолжить работу без пауз.</p>
+      <div class="paywall-plans" id="paywallPlans" role="group" aria-label="Тарифы"></div>
+      <div class="paywall-footer">
+        <p class="paywall-note" id="paywallNote" role="status" hidden></p>
+        <button type="button" class="btn btn-ghost paywall-check" id="paywallCheck">Проверить доступ</button>
+      </div>
     </div>
   </div>
 

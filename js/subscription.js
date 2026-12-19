@@ -9,13 +9,30 @@ import { SUPPORT_TELEGRAM, APP_URL } from './config.js';
 export const TRIAL_MS = 72 * 60 * 60 * 1000;
 export const SUBSCRIPTION_VERSION = 1;
 
-/** Тарифы для банера: цены фиксированы в коде (₽ показывается только на банере). */
-export const PLANS = [
-  { id: '1m', months: 1, label: '1 месяц', price: 790, perMonth: 790, saving: 0, badge: '' },
-  { id: '3m', months: 3, label: '3 месяца', price: 2070, perMonth: 690, saving: 13, badge: '' },
-  { id: '6m', months: 6, label: '6 месяцев', price: 3540, perMonth: 590, saving: 25, badge: '' },
-  { id: '12m', months: 12, label: '12 месяцев', price: 5690, perMonth: 475, saving: 40, badge: 'ХИТ' },
+/** Базовые и продаваемые тарифы: 3 / 6 / 12 месяцев (1 месяц убран). */
+export const BASE_MONTHLY_PRICE = 900;
+
+const SALE_PLANS = [
+  { id: '3m', months: 3, label: '3 месяца', perMonth: 900, holiday: false },
+  { id: '6m', months: 6, label: '6 месяцев', perMonth: 765, holiday: false },
+  { id: '12m', months: 12, label: '12 месяцев', perMonth: 540, holiday: true },
 ];
+
+export const PLANS = SALE_PLANS.map((item) => {
+  const price = item.perMonth * item.months;
+  const basePrice = BASE_MONTHLY_PRICE * item.months;
+  const saving = basePrice - price;
+  const savingPercent = basePrice > 0 ? Math.round((saving / basePrice) * 100) : 0;
+  return {
+    ...item,
+    price,
+    basePrice,
+    saving,
+    savingPercent,
+    badge: savingPercent > 0 ? `−${savingPercent}%` : '',
+    holidayNote: item.holiday ? `Скидка до Нового года −${savingPercent}%` : '',
+  };
+});
 
 export const PLAN_MONTHS = { '1m': 1, '3m': 3, '6m': 6, '12m': 12 };
 export const PLAN_IDS = ['', '1m', '3m', '6m', '12m', 'free'];
@@ -51,7 +68,7 @@ export function formatNumber(n) {
   return String(num).replace(/\B(?=(\d{3})+(?!\d))/g, '\u00a0');
 }
 
-/** «2 070 ₽» — только для банера и сообщения в Telegram. */
+/** «2 700 ₽» — только для банера и сообщений (в Telegram суммы пишутся словами «рублей»). */
 export function formatRub(n) {
   return `${formatNumber(n)}\u00a0₽`;
 }
@@ -299,15 +316,30 @@ export function canExtendRecord(record, nowMs = Date.now()) {
   return Boolean(record.subEnd && record.subEnd >= today);
 }
 
-/** Ссылка в Telegram с готовым сообщением о выбранном тарифе. */
+/** Ссылка в Telegram с готовым первым сообщением о выбранном тарифе. */
 export function telegramUrl(planId, { code = '' } = {}) {
   const plan = planById(planId);
-  let text = 'Здравствуйте! Хочу оформить подписку Gym&Pay';
-  if (plan) text += ` на ${plan.label} (${formatRub(plan.price)})`;
-  text += '.';
+  const lines = ['Добрый день!'];
+  if (plan) {
+    lines.push(`Выбранный тариф: ${plan.label}`);
+    const total = `${formatNumber(plan.price)} рублей.`;
+    lines.push(plan.saving > 0 ? `Итого со скидкой ${total}` : `Итого без скидки ${total}`);
+  }
   const formatted = code ? formatCode(code) : '';
-  if (formatted) text += ` Мой код: ${formatted}.`;
-  return `https://t.me/${SUPPORT_TELEGRAM}?text=${encodeURIComponent(text)}`;
+  if (formatted) lines.push(`Мой код: ${formatted}.`);
+  return `https://t.me/${SUPPORT_TELEGRAM}?text=${encodeURIComponent(lines.join('\n'))}`;
+}
+
+/**
+ * Ссылка в Telegram для кнопки «Проверить доступ», если доступ ещё не открыт:
+ * то же сообщение выбранного тарифа, либо короткое сообщение с кодом.
+ */
+export function telegramCheckUrl({ planId = '', code = '' } = {}) {
+  if (planById(planId)) return telegramUrl(planId, { code });
+  const lines = ['Добрый день!', 'Доступ в Gym&Pay пока не открылся.'];
+  const formatted = code ? formatCode(code) : '';
+  if (formatted) lines.push(`Мой код: ${formatted}.`);
+  return `https://t.me/${SUPPORT_TELEGRAM}?text=${encodeURIComponent(lines.join('\n'))}`;
 }
 
 /** Текст приглашения для нового кода (копируется в админке). */

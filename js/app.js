@@ -158,7 +158,9 @@ import {
   licenseStatusText,
   licenseHintText,
   formatRub,
+  formatNumber,
   telegramUrl,
+  telegramCheckUrl,
 } from './subscription.js';
 import { createAdminPage } from './admin.js';
 
@@ -222,7 +224,7 @@ let license = normalizeLicense(loadLicense());
 let licenseCheckPromise = null;
 let legacyMode = false;
 let paywallActive = false;
-let paywallPlan = '12m';
+let paywallPlan = null;
 let paywallBusy = false;
 let paywallTimer = null;
 let onboardingPendingActivate = false;
@@ -2947,51 +2949,225 @@ function updateSubscriptionUi() {
 
 /* --------------------------- Подписка и банер --------------------------- */
 
-const PAYWALL_DEFAULT_NOTE = 'После оплаты доступ откроется автоматически. Если уже оплатили — нажмите «Проверить доступ».';
-
 function setPaywallNote(text) {
   const el = $('paywallNote');
-  if (el) el.textContent = text;
+  if (!el) return;
+  el.textContent = text || '';
+  el.hidden = !text;
+}
+
+const PAYWALL_SANTA_HAT_SVG =
+  '<svg class="paywall-santa-hat" viewBox="0 0 32 24" aria-hidden="true">' +
+  '<path d="M5 18 C6.5 8 15 2.5 22.5 6 C26 7.6 27.5 10.5 25 12.5 C18 11.5 10.5 14.5 8.5 19.5 Z" fill="#e23a3a"/>' +
+  '<path d="M3.5 18.2 C9.5 14.2 19 13 27 15.2 C29 15.8 29.5 18.6 27.4 20.2 C20 18.6 12 19.5 6.2 21.4 C4.2 21.2 3 19.8 3.5 18.2 Z" fill="#fff8f2"/>' +
+  '<circle cx="25.2" cy="7.2" r="3.1" fill="#fff8f2"/>' +
+  '</svg>';
+
+/** Фоновые иллюстрации тарифов: вертикальный зимний триптих (небо → сугробы и верхушка ёлки → низ ёлки). */
+function paywallArtSvg(planId) {
+  if (planId === '3m') {
+    return (
+      '<svg class="paywall-art-svg" viewBox="0 0 340 230" preserveAspectRatio="xMidYMid slice" aria-hidden="true">' +
+      '<g fill="#ffffff"><circle cx="24" cy="30" r="1.5" opacity=".85"/><circle cx="58" cy="66" r="1" opacity=".55"/><circle cx="106" cy="28" r="1.4" opacity=".8"/><circle cx="148" cy="58" r="1" opacity=".55"/><circle cx="190" cy="24" r="1.2" opacity=".65"/><circle cx="230" cy="52" r="1.5" opacity=".8"/><circle cx="36" cy="104" r="1" opacity=".5"/><circle cx="86" cy="118" r="1.3" opacity=".6"/><circle cx="160" cy="102" r="1" opacity=".5"/><circle cx="212" cy="112" r="1.3" opacity=".55"/><circle cx="316" cy="92" r="1.2" opacity=".65"/></g>' +
+      '<g fill="none" stroke="#ffffff" stroke-linecap="round" opacity=".5">' +
+      '<g transform="translate(304 38) scale(1.15)" stroke-width="1.2"><path d="M0 -8V8M-7 -4L7 4M-7 4L7 -4"/></g>' +
+      '<g transform="translate(44 150) scale(.9)" stroke-width="1.2"><path d="M0 -8V8M-7 -4L7 4M-7 4L7 -4"/></g>' +
+      '<g transform="translate(126 156) scale(.65)" stroke-width="1.3"><path d="M0 -8V8M-7 -4L7 4M-7 4L7 -4"/></g>' +
+      '</g>' +
+      '<circle cx="288" cy="46" r="17" fill="#ffe8a6"/><circle cx="297" cy="39" r="15" fill="#0c1a37"/>' +
+      '<path d="M0 204 Q80 186 170 200 T340 194 L340 230 L0 230 Z" fill="#dbe8fb" opacity=".2"/>' +
+      '</svg>'
+    );
+  }
+  if (planId === '6m') {
+    return (
+      '<svg class="paywall-art-svg" viewBox="0 0 340 230" preserveAspectRatio="xMidYMid slice" aria-hidden="true">' +
+      '<g fill="#ffffff"><circle cx="26" cy="28" r="1.5" opacity=".85"/><circle cx="70" cy="52" r="1" opacity=".55"/><circle cx="118" cy="24" r="1.3" opacity=".75"/><circle cx="166" cy="46" r="1" opacity=".5"/><circle cx="214" cy="26" r="1.2" opacity=".65"/><circle cx="52" cy="96" r="1" opacity=".5"/><circle cx="110" cy="112" r="1.2" opacity=".55"/><circle cx="180" cy="98" r="1" opacity=".45"/></g>' +
+      '<g fill="none" stroke="#ffffff" stroke-linecap="round" opacity=".48">' +
+      '<g transform="translate(318 48) scale(1.05)" stroke-width="1.2"><path d="M0 -8V8M-7 -4L7 4M-7 4L7 -4"/></g>' +
+      '<g transform="translate(36 140) scale(.8)" stroke-width="1.2"><path d="M0 -8V8M-7 -4L7 4M-7 4L7 -4"/></g>' +
+      '</g>' +
+      '<g transform="translate(270 20)">' +
+      '<polygon points="0,-4 4,8 17,9 7,17 10,30 0,22 -10,30 -7,17 -17,9 -4,8" fill="#ffd66b"/>' +
+      '<path d="M0 24 L-34 88 L34 88 Z" fill="#175a3b"/>' +
+      '<path d="M0 70 L-56 156 L56 156 Z" fill="#114830"/>' +
+      '<path d="M0 132 L-72 226 L72 226 Z" fill="#0d3a27"/>' +
+      '<path d="M0 24 L-19 58 Q-8 52 0 58 Q10 52 19 58 Z" fill="#ffffff" opacity=".85"/>' +
+      '<path d="M0 70 L-31 116 Q-14 106 0 116 Q16 106 31 116 Z" fill="#ffffff" opacity=".68"/>' +
+      '<path d="M0 132 L-40 186 Q-18 174 0 186 Q18 174 40 186 Z" fill="#ffffff" opacity=".52"/>' +
+      '<path d="M-29 80 Q0 96 29 80" fill="none" stroke="#ffb347" stroke-width="2.4" stroke-linecap="round"/>' +
+      '<path d="M-48 148 Q0 172 48 148" fill="none" stroke="#ffb347" stroke-width="2.4" stroke-linecap="round"/>' +
+      '<circle cx="-14" cy="68" r="5" fill="#ff8a2a"/><circle cx="13" cy="82" r="4.5" fill="#e23a3a"/><circle cx="-23" cy="120" r="5" fill="#e23a3a"/><circle cx="21" cy="130" r="5.5" fill="#ffd66b"/><circle cx="-36" cy="152" r="5" fill="#ff8a2a"/><circle cx="34" cy="166" r="5" fill="#dfe9f7"/><circle cx="5" cy="156" r="4" fill="#ffd66b"/>' +
+      '</g>' +
+      '<path d="M0 188 Q55 166 116 186 T232 178 T340 190 L340 230 L0 230 Z" fill="#dbe8fb" opacity=".94"/>' +
+      '<path d="M0 206 Q80 188 164 204 T340 200 L340 230 L0 230 Z" fill="#f7fbff"/>' +
+      '<path d="M0 220 Q100 208 200 220 T340 216 L340 230 L0 230 Z" fill="#ffffff"/>' +
+      '</svg>'
+    );
+  }
+  return (
+    '<svg class="paywall-art-svg" viewBox="0 0 340 230" preserveAspectRatio="xMidYMid slice" aria-hidden="true">' +
+    '<g fill="#ffffff"><circle cx="24" cy="26" r="1.5" opacity=".85"/><circle cx="68" cy="54" r="1" opacity=".55"/><circle cx="118" cy="26" r="1.3" opacity=".75"/><circle cx="166" cy="48" r="1" opacity=".5"/><circle cx="46" cy="98" r="1" opacity=".5"/><circle cx="104" cy="112" r="1.2" opacity=".55"/><circle cx="176" cy="96" r="1" opacity=".45"/><circle cx="226" cy="112" r="1.1" opacity=".5"/></g>' +
+    '<g fill="none" stroke="#ffffff" stroke-linecap="round" opacity=".45">' +
+    '<g transform="translate(36 154) scale(.8)" stroke-width="1.2"><path d="M0 -8V8M-7 -4L7 4M-7 4L7 -4"/></g>' +
+    '</g>' +
+    '<g transform="translate(270 -6)">' +
+    '<path d="M0 -22 L-86 100 L86 100 Z" fill="#114830"/>' +
+    '<path d="M0 74 L-116 182 L116 182 Z" fill="#0d3a27"/>' +
+    '<rect x="-13" y="172" width="26" height="40" rx="4" fill="#6b3d1d"/>' +
+    '<path d="M0 -22 L-48 40 Q-22 30 0 40 Q22 30 48 40 Z" fill="#ffffff" opacity=".42"/>' +
+    '<path d="M0 74 L-58 130 Q-26 118 0 130 Q26 118 58 130 Z" fill="#ffffff" opacity=".46"/>' +
+    '<path d="M-70 94 Q0 126 70 94" fill="none" stroke="#ffb347" stroke-width="2.6" stroke-linecap="round"/>' +
+    '<path d="M-96 172 Q0 210 96 172" fill="none" stroke="#ffb347" stroke-width="2.6" stroke-linecap="round" opacity=".9"/>' +
+    '<circle cx="-48" cy="78" r="5.5" fill="#ff8a2a"/><circle cx="-14" cy="104" r="5" fill="#e23a3a"/><circle cx="42" cy="92" r="5.5" fill="#ffd66b"/><circle cx="-72" cy="144" r="5.5" fill="#e23a3a"/><circle cx="62" cy="152" r="5" fill="#dfe9f7"/><circle cx="0" cy="158" r="5.5" fill="#ff8a2a"/>' +
+    '</g>' +
+    '<path d="M0 198 Q70 182 150 198 T340 190 L340 230 L0 230 Z" fill="#e9f2ff" opacity=".9"/>' +
+    '<path d="M0 214 Q90 202 180 214 T340 208 L340 230 L0 230 Z" fill="#ffffff"/>' +
+    '<g><rect x="166" y="186" width="30" height="24" rx="3" fill="#ff7a24"/><rect x="178" y="186" width="6" height="24" fill="#ffe3c2"/><rect x="166" y="194" width="30" height="6" fill="#ffe3c2"/></g>' +
+    '<g><rect x="302" y="192" width="26" height="20" rx="3" fill="#d92b2b"/><rect x="312.5" y="192" width="5" height="20" fill="#fff"/><rect x="302" y="199" width="26" height="5" fill="#fff"/></g>' +
+    '</svg>'
+  );
+}
+
+function createPaywallPlanCard(plan) {
+  const selected = plan.id === paywallPlan;
+  const card = document.createElement('article');
+  card.className = `paywall-plan is-${plan.id}${selected ? ' is-selected' : ''}`;
+  card.dataset.plan = plan.id;
+
+  const art = document.createElement('div');
+  art.className = 'paywall-plan-art';
+  art.setAttribute('aria-hidden', 'true');
+  art.innerHTML = paywallArtSvg(plan.id);
+
+  const content = document.createElement('div');
+  content.className = 'paywall-plan-content';
+
+  const head = document.createElement('div');
+  head.className = 'paywall-plan-head';
+  const title = document.createElement('span');
+  title.className = 'paywall-plan-name';
+  title.textContent = plan.label;
+  head.append(title);
+  if (plan.badge) {
+    const badge = document.createElement('span');
+    badge.className = `paywall-badge${plan.holiday ? ' is-holiday' : ''}`;
+    const pct = document.createElement('span');
+    pct.className = 'paywall-badge-pct';
+    pct.textContent = plan.badge;
+    badge.append(pct);
+    if (plan.holiday) {
+      const hat = document.createElement('span');
+      hat.className = 'paywall-hat';
+      hat.setAttribute('aria-hidden', 'true');
+      hat.innerHTML = PAYWALL_SANTA_HAT_SVG;
+      badge.append(hat);
+    }
+    head.append(badge);
+  }
+  content.append(head);
+  if (plan.holidayNote) {
+    const note = document.createElement('div');
+    note.className = 'paywall-holiday-note';
+    note.textContent = plan.holidayNote;
+    content.append(note);
+  }
+
+  const priceRow = document.createElement('div');
+  priceRow.className = 'paywall-price-row';
+  const priceMain = document.createElement('div');
+  priceMain.className = 'paywall-price-main';
+  const perLabel = document.createElement('span');
+  perLabel.className = 'paywall-per-label';
+  perLabel.textContent = 'в месяц';
+  const price = document.createElement('span');
+  price.className = 'paywall-plan-price';
+  price.textContent = formatRub(plan.perMonth);
+  priceMain.append(perLabel, price);
+  priceRow.append(priceMain);
+  if (plan.saving > 0) {
+    const savingPill = document.createElement('span');
+    savingPill.className = 'paywall-saving-pill';
+    savingPill.textContent = `Выгода ${formatRub(plan.saving)}`;
+    priceRow.append(savingPill);
+  }
+  content.append(priceRow);
+
+  const meter = document.createElement('div');
+  meter.className = 'paywall-meter';
+  meter.setAttribute('aria-hidden', 'true');
+  const meterFill = document.createElement('span');
+  meterFill.style.width = plan.id === '3m' ? '46%' : plan.id === '6m' ? '72%' : '100%';
+  meter.append(meterFill);
+  content.append(meter);
+
+  const breakdown = document.createElement('div');
+  breakdown.className = 'paywall-breakdown';
+  const totalRow = document.createElement('div');
+  totalRow.className = 'paywall-breakdown-row';
+  const totalLabel = document.createElement('span');
+  totalLabel.className = 'paywall-breakdown-label';
+  totalLabel.textContent = 'Итого за период';
+  const totalValue = document.createElement('span');
+  totalValue.className = 'paywall-breakdown-value';
+  if (plan.saving > 0) {
+    const old = document.createElement('s');
+    old.className = 'paywall-old-price';
+    old.textContent = formatRub(plan.basePrice);
+    totalValue.append(old);
+  }
+  const final = document.createElement('b');
+  final.textContent = formatRub(plan.price);
+  totalValue.append(final);
+  totalRow.append(totalLabel, totalValue);
+
+  const saveRow = document.createElement('div');
+  saveRow.className = 'paywall-breakdown-row';
+  const saveLabel = document.createElement('span');
+  saveLabel.className = 'paywall-breakdown-label';
+  saveLabel.textContent = 'Экономия';
+  const saveValue = document.createElement('span');
+  saveValue.className = plan.saving > 0 ? 'paywall-breakdown-value is-saving' : 'paywall-breakdown-value is-muted';
+  saveValue.textContent = plan.saving > 0 ? formatRub(plan.saving) : 'Без скидки';
+  saveRow.append(saveLabel, saveValue);
+  breakdown.append(totalRow, saveRow);
+  content.append(breakdown);
+
+  const pickBtn = document.createElement('button');
+  pickBtn.type = 'button';
+  pickBtn.className = 'paywall-pick-btn';
+  pickBtn.dataset.plan = plan.id;
+  pickBtn.setAttribute('aria-pressed', String(selected));
+  pickBtn.textContent = selected ? '✓ ВЫБРАННЫЙ ТАРИФ' : 'ВЫБРАТЬ ТАРИФ';
+  pickBtn.addEventListener('click', () => {
+    selectPaywallPlan(plan.id);
+    openTelegramPlan(plan.id);
+  });
+  content.append(pickBtn);
+
+  card.append(art, content);
+  return card;
 }
 
 function renderPaywallPlans() {
   const wrap = $('paywallPlans');
   if (!wrap) return;
   wrap.textContent = '';
-  for (const plan of PLANS) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'paywall-plan';
-    btn.dataset.plan = plan.id;
-    btn.setAttribute('role', 'radio');
-    btn.setAttribute('aria-checked', String(plan.id === paywallPlan));
-    btn.classList.toggle('is-selected', plan.id === paywallPlan);
+  for (const plan of PLANS) wrap.append(createPaywallPlanCard(plan));
+}
 
-    const top = document.createElement('span');
-    top.className = 'paywall-plan-top';
-    const name = document.createElement('span');
-    name.className = 'paywall-plan-name';
-    name.textContent = plan.label;
-    top.append(name);
-    if (plan.badge) {
-      const badge = document.createElement('span');
-      badge.className = 'paywall-badge';
-      badge.textContent = plan.badge;
-      top.append(badge);
+function selectPaywallPlan(planId) {
+  paywallPlan = planId;
+  const wrap = $('paywallPlans');
+  if (!wrap) return;
+  for (const card of wrap.querySelectorAll('.paywall-plan')) {
+    const selected = card.dataset.plan === planId;
+    card.classList.toggle('is-selected', selected);
+    const btn = card.querySelector('.paywall-pick-btn');
+    if (btn) {
+      btn.setAttribute('aria-pressed', String(selected));
+      btn.textContent = selected ? '✓ ВЫБРАННЫЙ ТАРИФ' : 'ВЫБРАТЬ ТАРИФ';
     }
-
-    const price = document.createElement('span');
-    price.className = 'paywall-plan-price';
-    price.textContent = formatRub(plan.price);
-    const per = document.createElement('span');
-    per.className = 'paywall-plan-per';
-    per.textContent = `${formatRub(plan.perMonth)}/мес${plan.saving ? ` · −${plan.saving}%` : ''}`;
-    btn.append(top, price, per);
-    btn.addEventListener('click', () => {
-      paywallPlan = plan.id;
-      renderPaywallPlans();
-    });
-    wrap.append(btn);
   }
 }
 
@@ -3020,16 +3196,13 @@ function showPaywall() {
   if (adminPage) adminPage.closeDialogs();
   if (onboardingOverlay && onboardingActive) onboardingOverlay.addHold('paywall');
 
-  const sub = $('paywallSub');
-  if (sub) {
+  const eyebrow = $('paywallEyebrow');
+  if (eyebrow) {
     const endedPaid = Boolean(license && license.plan && license.plan !== 'free' && license.subEnd);
-    sub.textContent = endedPaid
-      ? 'Срок подписки истёк. Выберите тариф — доступ откроется после оплаты.'
-      : 'Пробный период завершён. Выберите тариф — доступ откроется после оплаты.';
+    eyebrow.textContent = endedPaid ? 'Срок подписки истёк.' : 'Пробный период завершён.';
   }
-  paywallPlan = paywallPlan || '12m';
   renderPaywallPlans();
-  setPaywallNote(PAYWALL_DEFAULT_NOTE);
+  setPaywallNote('');
   const el = $('paywall');
   if (el) el.hidden = false;
   document.body.classList.add('paywall-open');
@@ -3041,6 +3214,7 @@ function hidePaywall() {
   if (!paywallActive) return;
   paywallActive = false;
   stopPaywallTimer();
+  paywallPlan = null;
   const el = $('paywall');
   if (el) el.hidden = true;
   document.body.classList.remove('paywall-open');
@@ -3052,8 +3226,7 @@ function hidePaywall() {
   }
 }
 
-function openTelegramContact() {
-  const url = telegramUrl(paywallPlan, { code: deviceCode || '' });
+function openTelegramUrl(url) {
   try {
     const a = document.createElement('a');
     a.href = url;
@@ -3065,8 +3238,17 @@ function openTelegramContact() {
   } catch {
     window.location.href = url;
   }
-  const plan = PLANS.find((p) => p.id === paywallPlan);
+}
+
+function openTelegramPlan(planId) {
+  openTelegramUrl(telegramUrl(planId, { code: deviceCode || '' }));
+  const plan = PLANS.find((p) => p.id === planId);
   setPaywallNote(`Открыли Telegram${plan ? ` — тариф «${plan.label}»` : ''}. После оплаты нажмите «Проверить доступ».`);
+}
+
+function openTelegramCheck() {
+  openTelegramUrl(telegramCheckUrl({ planId: paywallPlan || '', code: deviceCode || '' }));
+  setPaywallNote('Открыли Telegram. Напишите владельцу — после оплаты доступ откроется.');
 }
 
 async function fetchFreshLicense() {
@@ -3191,7 +3373,8 @@ async function checkPaywallNow({ auto = false } = {}) {
     if (!paywallActive) return;
     if (res && res.ok) {
       if (res.state === 'expired') {
-        setPaywallNote('Оплата пока не поступила. Если вы уже оплатили, напишите в Telegram — доступ откроется после подтверждения.');
+        // Доступ ещё не открыт: по нажатию кнопки снова перебрасываем в Telegram.
+        if (!auto) openTelegramCheck();
       }
       return;
     }
@@ -4066,15 +4249,8 @@ document.addEventListener('visibilitychange', () => {
   if (syncMeta.pending) scheduleSync(0, false);
 });
 
-// Банер подписки: выбор тарифа, переход в Telegram, проверка доступа, смена кода.
-$('paywallCta').addEventListener('click', openTelegramContact);
+// Банер подписки: кнопки «Выбрать тариф» на карточках и «Проверить доступ».
 $('paywallCheck').addEventListener('click', () => checkPaywallNow({ auto: false }));
-$('paywallSwitchCode').addEventListener('click', () => {
-  const ok = confirm('Ввести другой код? Текущий код будет отвязан от этого устройства.');
-  if (!ok) return;
-  resetDeviceAccess();
-  showLock('Введите код доступа, чтобы войти на этом устройстве.');
-});
 
 /* ------------------------------- Старт ------------------------------- */
 

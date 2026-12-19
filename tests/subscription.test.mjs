@@ -27,6 +27,7 @@ import {
   previewPeriod,
   canExtendRecord,
   telegramUrl,
+  telegramCheckUrl,
   inviteMessage,
 } from '../js/subscription.js';
 import { todayStr, addDaysStr, addMonthsStr, formatDateShort } from '../js/logic.js';
@@ -56,18 +57,26 @@ function makeLicense(over = {}) {
   });
 }
 
-test('тарифы: 4 плана, цены и подписи, формат рублей', () => {
-  assert.deepEqual(PLANS.map((p) => p.id), ['1m', '3m', '6m', '12m']);
-  assert.deepEqual(PLANS.map((p) => p.price), [790, 2070, 3540, 5690]);
-  assert.deepEqual(PLANS.map((p) => p.perMonth), [790, 690, 590, 475]);
-  assert.deepEqual(PLANS.map((p) => p.saving), [0, 13, 25, 40]);
-  assert.equal(PLANS[3].badge, 'ХИТ');
+test('тарифы: 3/6/12 месяцев, цены со скриншота, скидки и выгода, формат рублей', () => {
+  assert.deepEqual(PLANS.map((p) => p.id), ['3m', '6m', '12m']);
+  assert.deepEqual(PLANS.map((p) => p.label), ['3 месяца', '6 месяцев', '12 месяцев']);
+  assert.deepEqual(PLANS.map((p) => p.perMonth), [900, 765, 540]);
+  assert.deepEqual(PLANS.map((p) => p.price), [2700, 4590, 6480]);
+  assert.deepEqual(PLANS.map((p) => p.basePrice), [2700, 5400, 10800]);
+  assert.deepEqual(PLANS.map((p) => p.saving), [0, 810, 4320]);
+  assert.deepEqual(PLANS.map((p) => p.savingPercent), [0, 15, 40]);
+  assert.deepEqual(PLANS.map((p) => p.badge), ['', '−15%', '−40%']);
+  assert.equal(PLANS[2].holiday, true);
+  assert.equal(PLANS[2].holidayNote, 'Скидка до Нового года −40%');
+  assert.equal(PLANS[0].holidayNote, '');
   assert.equal(planById('3m').label, '3 месяца');
+  assert.equal(planById('1m'), null);
   assert.equal(planById('nope'), null);
   assert.equal(planName(''), 'Только тестовый период');
   assert.equal(planName('free'), 'Свободный доступ');
-  assert.equal(formatRub(790).replace(/\u00a0/g, ' '), '790 ₽');
-  assert.equal(formatRub(5690).replace(/\u00a0/g, ' '), '5 690 ₽');
+  assert.equal(formatRub(900).replace(/\u00a0/g, ' '), '900 ₽');
+  assert.equal(formatRub(4590).replace(/\u00a0/g, ' '), '4 590 ₽');
+  assert.equal(formatRub(6480).replace(/\u00a0/g, ' '), '6 480 ₽');
   assert.deepEqual(PLAN_IDS, ['', '1m', '3m', '6m', '12m', 'free']);
 });
 
@@ -288,18 +297,32 @@ test('админка: состояния, подписи, периоды и пр
   assert.equal(parseAdminListResponse({ ok: false }), null);
 });
 
-test('Telegram: ссылка с выбранным тарифом и кодом, приглашение для нового кода', () => {
-  const url = telegramUrl('12m', { code: 'DKNGZRSNYYDA' });
-  assert.ok(url.startsWith('https://t.me/upakovka_fitnes_trenera?text='));
-  const text = decodeURIComponent(url.split('?text=')[1]);
-  assert.match(text, /12 месяцев/);
-  assert.match(text, /5\u00a0690\u00a0₽/);
-  assert.match(text, /DKNG-ZRSN-YYDA/);
+test('Telegram: сообщение с тарифом, суммой, скидкой и кодом; повторная проверка доступа', () => {
+  const url6 = telegramUrl('6m', { code: 'DKNGZRSNYYDA' });
+  assert.ok(url6.startsWith('https://t.me/upakovka_fitnes_trenera?text='));
+  const text6 = decodeURIComponent(url6.split('?text=')[1]).replace(/\u00a0/g, ' ');
+  assert.equal(
+    text6,
+    'Добрый день!\nВыбранный тариф: 6 месяцев\nИтого со скидкой 4 590 рублей.\nМой код: DKNG-ZRSN-YYDA.',
+  );
 
-  const urlNoPlan = telegramUrl('', { code: 'ABCD-EFGH-JKLM' });
-  const textNoPlan = decodeURIComponent(urlNoPlan.split('?text=')[1]);
-  assert.ok(textNoPlan.includes('ABCD-EFGH-JKLM'));
-  assert.ok(!textNoPlan.includes('₽'));
+  const text12 = decodeURIComponent(telegramUrl('12m', { code: 'ABCD-EFGH-JKLM' }).split('?text=')[1]).replace(/\u00a0/g, ' ');
+  assert.equal(
+    text12,
+    'Добрый день!\nВыбранный тариф: 12 месяцев\nИтого со скидкой 6 480 рублей.\nМой код: ABCD-EFGH-JKLM.',
+  );
+
+  const text3 = decodeURIComponent(telegramUrl('3m', { code: 'ABCD-EFGH-JKLM' }).split('?text=')[1]).replace(/\u00a0/g, ' ');
+  assert.equal(
+    text3,
+    'Добрый день!\nВыбранный тариф: 3 месяца\nИтого без скидки 2 700 рублей.\nМой код: ABCD-EFGH-JKLM.',
+  );
+
+  // «Проверить доступ»: если тариф выбран — то же сообщение, иначе короткое с кодом.
+  assert.equal(telegramCheckUrl({ planId: '6m', code: 'ABCD-EFGH-JKLM' }), telegramUrl('6m', { code: 'ABCD-EFGH-JKLM' }));
+  const checkText = decodeURIComponent(telegramCheckUrl({ planId: '', code: 'ABCD-EFGH-JKLM' }).split('?text=')[1]);
+  assert.equal(checkText, 'Добрый день!\nДоступ в Gym&Pay пока не открылся.\nМой код: ABCD-EFGH-JKLM.');
+  assert.equal(telegramCheckUrl({ planId: '1m', code: 'ABCD-EFGH-JKLM' }), telegramCheckUrl({ planId: '', code: 'ABCD-EFGH-JKLM' }));
 
   const inv = inviteMessage('ABCD-EFGH-JKLM');
   assert.ok(inv.includes('ABCD-EFGH-JKLM'));
