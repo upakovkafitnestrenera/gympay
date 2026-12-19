@@ -2270,27 +2270,204 @@ button.cell:active {
   color: var(--danger);
 }
 
-/* ============================ Подсказки на страницах ============================ */
+/* ============================ Первое обучение ============================ */
 
-.page-guide {
-  margin: 0 0 8px;
-  padding: 12px 14px 13px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+/* Закрытые во время обучения вкладки и шестерёнка: приглушены и не нажимаются. */
+.nav-item.is-locked {
+  color: var(--muted-2);
+  opacity: 0.36;
+  pointer-events: none;
 }
 
-.page-guide .help-title {
-  margin-bottom: 6px;
+.settings-gear.is-locked,
+.settings-gear:disabled {
+  color: var(--muted-2);
+  opacity: 0.34;
+  pointer-events: none;
 }
 
-.page-guide .help-list {
-  gap: 5px;
+/* Пульсация подсвеченной вкладки или шестерёнки (страница остаётся доступной). */
+.ob-pulse {
+  animation: ob-pulse 1.3s ease-in-out infinite;
 }
 
-.page-guide .help-list li {
-  font-size: calc(12px * var(--font-scale));
+.nav-item.ob-pulse,
+.settings-gear.ob-pulse {
+  color: var(--accent);
+  opacity: 1;
+}
+
+@keyframes ob-pulse {
+  0%,
+  100% {
+    filter: drop-shadow(0 0 0 rgba(255, 100, 0, 0));
+  }
+  50% {
+    filter: drop-shadow(0 0 8px rgba(255, 100, 0, 0.9));
+  }
+}
+
+.ob-root {
+  position: fixed;
+  inset: 0;
+  z-index: 950;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.22s ease;
+}
+
+.ob-root.is-on {
+  opacity: 1;
+}
+
+.ob-root.is-held {
+  opacity: 0;
+  visibility: hidden;
+}
+
+.ob-panel,
+.ob-shield {
+  position: fixed;
+  background: rgba(2, 5, 10, 0.58);
+  -webkit-backdrop-filter: blur(2.5px);
+  backdrop-filter: blur(2.5px);
+  pointer-events: auto;
+}
+
+:root[data-theme="light"] .ob-panel,
+:root[data-theme="light"] .ob-shield {
+  background: rgba(12, 20, 36, 0.34);
+}
+
+.ob-root.is-free .ob-panel,
+.ob-root.is-free .ob-shield {
+  pointer-events: none;
+}
+
+.ob-spot {
+  position: fixed;
+  border-radius: 12px;
+  pointer-events: none;
+  opacity: 0;
+  box-shadow:
+    0 0 0 2px var(--accent),
+    0 0 0 6px rgba(255, 100, 0, 0.28),
+    0 0 24px 4px rgba(255, 100, 0, 0.5);
+  transition: left 0.18s ease, top 0.18s ease, width 0.18s ease, height 0.18s ease, opacity 0.25s ease;
+}
+
+.ob-root.is-on .ob-spot {
+  opacity: 1;
+  animation: ob-spot-in 0.35s ease;
+}
+
+.ob-root.is-free .ob-spot {
+  opacity: 0;
+  animation: none;
+}
+
+@keyframes ob-spot-in {
+  from {
+    box-shadow:
+      0 0 0 2px rgba(255, 100, 0, 0),
+      0 0 0 0 rgba(255, 100, 0, 0),
+      0 0 0 0 rgba(255, 100, 0, 0);
+  }
+}
+
+.ob-card {
+  position: fixed;
+  z-index: 2;
+  max-width: calc(100vw - 16px);
+  padding: 12px 14px;
+  border: 1px solid rgba(255, 100, 0, 0.48);
+  border-radius: 14px;
+  background: var(--surface-solid);
+  color: var(--text);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.42);
+  font-size: calc(14px * var(--font-scale));
+  font-weight: 600;
   line-height: 1.38;
+  pointer-events: none;
+  opacity: 0;
+  clip-path: inset(0 100% 0 0 round 14px);
+  transition: clip-path 0.28s cubic-bezier(0.22, 0.8, 0.3, 1), opacity 0.1s ease;
+}
+
+.ob-card.is-open {
+  opacity: 1;
+  clip-path: inset(0 0 0 0 round 14px);
+}
+
+.ob-card.is-closing {
+  opacity: 0;
+  clip-path: inset(0 100% 0 0 round 14px);
+  transition: clip-path 0.2s ease-in, opacity 0.16s ease 0.04s;
+}
+
+.ob-card-text {
+  margin: 0;
+}
+
+.ob-card-title {
+  margin: 0 0 8px;
+  font-weight: 800;
+}
+
+.ob-legend {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ob-legend-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+
+.ob-legend-coin {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.ob-legend-coin.is-paid {
+  background: var(--paid);
+  color: #06130c;
+}
+
+.ob-legend-coin.is-waiting {
+  border: 2px solid var(--muted);
+  background: transparent;
+}
+
+/* Подсказка в окне редактирования оплаты (до highlighted-рамки). */
+.ob-dialog-hint {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid rgba(255, 100, 0, 0.5);
+  border-radius: 12px;
+  background: var(--accent-soft);
+  color: var(--text);
+  font-size: calc(13.5px * var(--font-scale));
+  font-weight: 600;
+  line-height: 1.38;
+}
+
+#editDialog.ob-dialog-highlight {
+  box-shadow:
+    0 0 0 2px var(--accent),
+    0 0 26px rgba(255, 100, 0, 0.42),
+    var(--shadow);
 }
 
 /* ============================ Сводка контрактов ============================ */
@@ -2960,5 +3137,20 @@ main {
   *::after {
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
+  }
+
+  /* При уменьшении движения карточка обучения просто плавно появляется без разворота. */
+  .ob-card,
+  .ob-card.is-open,
+  .ob-card.is-closing {
+    clip-path: none !important;
+  }
+
+  .ob-pulse {
+    animation: none !important;
+  }
+
+  .ob-root.is-on .ob-spot {
+    animation: none !important;
   }
 }

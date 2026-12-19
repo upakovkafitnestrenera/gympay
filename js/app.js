@@ -74,6 +74,11 @@ import {
   FONT_SIZES,
   loadSoundEnabled,
   saveSoundEnabled,
+  loadOnboarding,
+  saveOnboarding,
+  loadLastPage,
+  saveLastPage,
+  MAIN_PAGES,
 } from './storage.js';
 import {
   ACCESS_OPEN,
@@ -105,6 +110,30 @@ import {
   drawCoinFrame,
   splashSpinAngle,
 } from './splash-coin.js';
+import {
+  normalizeOnboardingState,
+  withOnboardingStep,
+  completePayStatus,
+  completePayEdit,
+  completeTrainMark,
+  completeTrainDate,
+  completeContractsView,
+  completeScheduleIntro,
+  completeSettingsHint,
+  startSettingsHint,
+  enterOnboardingPage,
+  isPageAllowed,
+  isGearUnlocked,
+  isFreeStep,
+  needsSettingsHint,
+  launchPage,
+  fallbackPage,
+  stepPage,
+  infoDurationMs,
+  EDIT_AUTOCLOSE_MS,
+  SETTINGS_HINT_MS,
+  createOnboardingOverlay,
+} from './onboarding.js';
 import {
   syncEnabled,
   pullSnapshot,
@@ -149,7 +178,13 @@ let lastSyncResult = null;
 let syncUiBusy = false;
 let settingsHistoryPushed = false;
 let pendingSettingsNav = null;
-let guideMode = false;
+let onboardingState = normalizeOnboardingState(loadOnboarding());
+let onboardingOverlay = null;
+let onboardingActive = false;
+let onboardingPaymentId = null;
+let onboardingEdit = null;
+let onboardingDateHold = null;
+let onboardingRefreshRaf = 0;
 let editId = null;
 let editFormat = DEFAULT_FORMAT;
 let selectedTrainingId = null;
@@ -370,13 +405,6 @@ function pageFromHash() {
   return PAGES.includes(h) ? h : null;
 }
 
-/** Подсказки-инструкции на страницах показываются только в первой сессии после входа по коду. */
-function syncPageGuides() {
-  for (const guide of document.querySelectorAll('[data-guide]')) {
-    guide.hidden = !(guideMode && guide.dataset.guide === currentPage);
-  }
-}
-
 function renderCurrentPage(options = {}) {
   if (currentPage === 'trainings') renderTrainings();
   else if (currentPage === 'payments') renderPayments();
@@ -394,11 +422,15 @@ function route() {
   } else if (location.hash === '#accounting') {
     history.replaceState(null, '', '#schedule');
   }
+  // Во время незавершённого обучения закрытые страницы недоступны: уводим на допустимую.
+  if (!locked && !isPageAllowed(onboardingState, page)) {
+    page = fallbackPage(onboardingState, { lastPage: loadLastPage() });
+    history.replaceState(null, '', `#${page}`);
+  }
   currentPage = page;
   if (page !== 'instructions') instructionsOrigin = null;
 
   for (const p of PAGES) $('page-' + p).hidden = p !== page;
-  syncPageGuides();
   $('pageTitle').textContent = TITLES[page];
   document.title = `${TITLES[page]} — ${APP_NAME}`;
   for (const a of document.querySelectorAll('.nav-item')) {
@@ -413,6 +445,8 @@ function route() {
   else if (page === 'schedule') renderSchedule();
   else if (page === 'contracts') renderContracts({ scrollToData: true });
   window.scrollTo(0, 0);
+  if (!locked && MAIN_PAGES.includes(page)) saveLastPage(page);
+  if (!locked) onboardingOnRoute(page);
 }
 
 /* ------------------------------ ТРЕНИРОВКИ ------------------------------ */
@@ -538,6 +572,7 @@ function renderTrainings() {
 
   if (!trainingPayments.length) {
     list.append(emptyEl('Пока нет оплат тренировок. Добавьте оплату с форматом тренировки в разделе ОПЛАТЫ — здесь появится шкала тренировок.'));
+    scheduleOnboardingRefresh();
     return;
   }
 
@@ -556,6 +591,7 @@ function renderTrainings() {
     for (const info of completed) frag.append(trainingCard(info, true));
   }
   list.append(frag);
+  scheduleOnboardingRefresh();
 }
 
 function removeMark(markId) {
@@ -603,6 +639,12 @@ function handleCellTap(paymentId, idx) {
   selectedTrainingId = mark.id;
   persist();
   renderTrainings();
+  if (!locked && onboardingState.step === 'train_mark') {
+    onboardingPaymentId = p.id;
+    releaseOnboardingDate();
+    applyOnboardingState(completeTrainMark(onboardingState));
+    updateOnboardingOverlay();
+  }
 }
 
 function handleUnmark(paymentId) {
@@ -671,6 +713,7 @@ function renderPayments() {
   const frag = document.createDocumentFragment();
   for (const p of sortPaymentsNewest(payments)) frag.append(paymentRow(p));
   list.append(frag);
+  scheduleOnboardingRefresh();
 }
 
 function addPayment() {
@@ -706,7 +749,8 @@ function addPayment() {
   }
 
   const createdAt = Date.now();
-  payments.push({
+  const wasOnboardingConfirm = !locked && onboardingState.step === 'pay_confirm';
+  const created = {
     id: makeId(),
     name,
     amount,
@@ -716,7 +760,8 @@ function addPayment() {
     paid: true,
     createdAt,
     updatedAt: nextUpdatedAt(),
-  });
+  };
+  payments.push(created);
   persist();
   playAdd();
   // После добавления очищаем все поля формы: имя, сумма, формат (снова подсказка «формат») и дата (сегодня).
@@ -729,9 +774,18 @@ function addPayment() {
   setDateValue('addDate', todayStr());
   renderPayments();
 
+  if (wasOnboardingConfirm) {
+    onboardingPaymentId = created.id;
+    releaseOnboardingDate();
+    applyOnboardingState(withOnboardingStep(onboardingState, 'pay_status'));
+    updateOnboardingOverlay();
+    return;
+  }
+
   const first = $('paymentsList').querySelector('.pay-row');
   if (first && first.scrollIntoView) first.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   nameInput.focus({ preventScroll: true });
+  scheduleOnboardingRefresh();
 }
 
 function togglePaid(id) {
@@ -895,6 +949,19 @@ dialog.addEventListener('click', (event) => {
 dialog.addEventListener('close', () => {
   editId = null;
   document.body.classList.remove('modal-open');
+  if (onboardingEdit) {
+    cleanupOnboardingEdit();
+    if (!locked && onboardingState.step === 'pay_edit') {
+      setOnboardingStateAndUpdate(completePayEdit(onboardingState));
+    }
+  }
+});
+
+dialog.addEventListener('input', () => {
+  if (onboardingEdit) cancelOnboardingEditAutoclose();
+});
+dialog.addEventListener('change', () => {
+  if (onboardingEdit) cancelOnboardingEditAutoclose();
 });
 
 /* --------------------------- Резервная копия --------------------------- */
@@ -1087,6 +1154,7 @@ function refreshSettingsUi() {
 
 function openSettings() {
   if (locked || settingsDialog.open) return;
+  if (onboardingOverlay && onboardingOverlay.isActive()) onboardingOverlay.addHold('settings');
   refreshSettingsUi();
   document.body.classList.add('modal-open');
   settingsDialog.showModal();
@@ -1116,13 +1184,23 @@ function closeSettings({ fromHistory = false, after = null } = {}) {
 
 settingsDialog.addEventListener('close', () => {
   document.body.classList.remove('modal-open');
+  if (onboardingOverlay) onboardingOverlay.removeHold('settings');
   if (settingsHistoryPushed) {
     settingsHistoryPushed = false;
     history.back();
   }
 });
 
-$('settingsToggle').addEventListener('click', openSettings);
+$('settingsToggle').addEventListener('click', () => {
+  if (locked || settingsDialog.open) return;
+  if (!isGearUnlocked(onboardingState)) return;
+  if (needsSettingsHint(onboardingState)) {
+    onboardingActive = true;
+    setOnboardingStateAndUpdate(startSettingsHint(onboardingState));
+    return;
+  }
+  openSettings();
+});
 $('settingsClose').addEventListener('click', () => closeSettings());
 
 settingsDialog.addEventListener('click', (event) => {
@@ -1134,6 +1212,7 @@ window.addEventListener('popstate', () => {
     settingsHistoryPushed = false;
     document.body.classList.remove('modal-open');
     settingsDialog.close();
+    if (onboardingOverlay) onboardingOverlay.removeHold('settings');
   }
   const after = pendingSettingsNav;
   pendingSettingsNav = null;
@@ -1555,6 +1634,7 @@ function renderSchedule() {
     titleEl.textContent = formatMonthHeader(scheduleDate);
     body.append(buildMonthView());
   }
+  scheduleOnboardingRefresh();
 }
 
 /* ------------------------- Диалог события ------------------------- */
@@ -1817,6 +1897,7 @@ function renderContracts({ scrollToData = false } = {}) {
   renderMoneySection(scrollToData);
   renderTrainingChartSection(scrollToData);
   renderContractsList();
+  scheduleOnboardingRefresh();
 }
 
 function renderContractsSummary() {
@@ -2065,6 +2146,495 @@ window.addEventListener('resize', () => {
   resizeTimer = setTimeout(() => renderContracts({ scrollToData: false }), 150);
 });
 
+/* --------------------------- Первое обучение --------------------------- */
+
+const OB_TEXT = {
+  payName: 'Запишите имя клиента.',
+  payAmount: 'Запишите сумму.',
+  payFormat: 'Выберите формат.',
+  payDate: 'Проверьте дату.',
+  payConfirm: 'Подтвердите оплату.',
+  payStatus: 'Статус платежа: Платёж проведён. Ожидается платёж.',
+  payEdit: 'Здесь можно редактировать платёж. В дальнейшем нажимайте на имя, чтобы изменить или удалить его.',
+  payMore: 'Запишите всех клиентов и перейдите на страницу ТРЕНИРОВКИ.',
+  trainVedenie: 'Для формата персональных тренировок здесь можно будет отмечать проведённые тренировки.',
+  trainMark: 'Отметьте тренировку.',
+  trainDate: 'Проверьте дату.',
+  trainFinish: 'Отметьте все проведённые тренировки и перейдите в КОНТРАКТЫ.',
+  contractsPeriod: 'Выберите диапазон дат.',
+  contractsView: 'Просмотрите данные за выбранный период.',
+  scheduleIntro:
+    'Здесь ваше личное расписание: нажмите на свободный слот, чтобы добавить событие. Листайте свайпом, переключайте день, неделю и месяц, а часы сетки настройте в шестерёнке.',
+  settingsHint:
+    'Здесь оформление и размер текста, часы календаря, звуки, резервная копия, синхронизация, инструкция и выход на этом устройстве.',
+};
+
+const PAY_FIELD_STEPS = ['pay_name', 'pay_amount', 'pay_format', 'pay_date', 'pay_confirm'];
+
+function saveOnboardingProgress() {
+  saveOnboarding(onboardingState);
+}
+
+function releaseOnboardingDate() {
+  if (!onboardingDateHold) return;
+  if (onboardingOverlay) {
+    onboardingOverlay.removeHold(onboardingDateHold);
+    onboardingOverlay.removeHold('date:any');
+  }
+  onboardingDateHold = null;
+}
+
+function holdOnboardingDate(stepName) {
+  if (!onboardingOverlay || !onboardingOverlay.isActive()) return;
+  if (onboardingState.step !== stepName) return;
+  if (onboardingDateHold) return;
+  onboardingDateHold = `date:${stepName}`;
+  onboardingOverlay.addHold(onboardingDateHold);
+}
+
+function applyOnboardingState(next, { save = true } = {}) {
+  const prevStep = onboardingState.step;
+  onboardingState = normalizeOnboardingState(next);
+  if (onboardingState.step !== prevStep) releaseOnboardingDate();
+  if (save) saveOnboardingProgress();
+  syncOnboardingChrome();
+}
+
+function setOnboardingStateAndUpdate(next) {
+  applyOnboardingState(next);
+  updateOnboardingOverlay();
+}
+
+function syncOnboardingChrome() {
+  if (!onboardingOverlay) return;
+  for (const a of document.querySelectorAll('.nav-item')) {
+    const page = a.dataset.nav;
+    const unlocked = isPageAllowed(onboardingState, page);
+    a.classList.toggle('is-locked', !unlocked);
+    if (unlocked) {
+      a.removeAttribute('aria-disabled');
+      a.removeAttribute('tabindex');
+    } else {
+      a.setAttribute('aria-disabled', 'true');
+      a.setAttribute('tabindex', '-1');
+    }
+  }
+  const gear = $('settingsToggle');
+  if (gear) {
+    const unlocked = isGearUnlocked(onboardingState);
+    gear.disabled = !unlocked;
+    gear.classList.toggle('is-locked', !unlocked);
+    gear.setAttribute('aria-disabled', String(!unlocked));
+  }
+}
+
+function scheduleOnboardingRefresh() {
+  if (!onboardingOverlay || !onboardingActive) return;
+  if (onboardingRefreshRaf) return;
+  onboardingRefreshRaf = requestAnimationFrame(() => {
+    onboardingRefreshRaf = 0;
+    if (onboardingOverlay && onboardingActive && !locked) onboardingOverlay.refresh();
+  });
+}
+
+function topTrainingScaleTarget() {
+  const cards = document.querySelectorAll('#trainingsList .train-card');
+  for (const card of cards) {
+    if (!card.classList.contains('is-completed')) {
+      const scale = card.querySelector('.scale');
+      if (scale) return scale;
+    }
+  }
+  const first = cards[0];
+  return first ? first.querySelector('.scale') : null;
+}
+
+function topTrainingCardTarget() {
+  const cards = document.querySelectorAll('#trainingsList .train-card');
+  for (const card of cards) {
+    if (!card.classList.contains('is-completed')) return card;
+  }
+  return cards[0] || null;
+}
+
+function markDateTarget() {
+  if (onboardingPaymentId) {
+    const card = document.querySelector(
+      `#trainingsList .train-card[data-id="${onboardingPaymentId}"]`,
+    );
+    if (card) {
+      const field = card.querySelector('.train-markbox .date-field-mark');
+      if (field) return field;
+    }
+  }
+  return document.querySelector('#trainingsList .train-markbox .date-field-mark');
+}
+
+function paymentCoinTarget() {
+  if (onboardingPaymentId) {
+    const coin = document.querySelector(
+      `#paymentsList .pay-row[data-id="${onboardingPaymentId}"] [data-action="toggle-paid"]`,
+    );
+    if (coin) return coin;
+  }
+  return document.querySelector('#paymentsList .pay-row [data-action="toggle-paid"]');
+}
+
+function navTarget(page) {
+  return () => document.querySelector(`.nav-item[data-nav="${page}"]`);
+}
+
+function buildOnboardingConfig(step) {
+  const addHole = () => document.querySelector('.payments-top .add-grid');
+  const addAnchor = () => document.querySelector('.payments-top');
+  switch (step) {
+    case 'pay_name':
+      return {
+        key: step,
+        resolveTarget: () => $('addName'),
+        resolveHole: addHole,
+        passThrough: true,
+        placement: 'below',
+        resolveCardAnchor: addAnchor,
+        card: { text: OB_TEXT.payName },
+      };
+    case 'pay_amount':
+      return {
+        key: step,
+        resolveTarget: () => $('addAmount'),
+        resolveHole: addHole,
+        passThrough: true,
+        placement: 'below',
+        resolveCardAnchor: addAnchor,
+        card: { text: OB_TEXT.payAmount },
+      };
+    case 'pay_format':
+      return {
+        key: step,
+        resolveTarget: () => document.querySelector('.add-format'),
+        resolveHole: addHole,
+        passThrough: true,
+        placement: 'below',
+        resolveCardAnchor: addAnchor,
+        card: { text: OB_TEXT.payFormat },
+      };
+    case 'pay_date':
+      return {
+        key: step,
+        resolveTarget: () => document.querySelector('.add-date'),
+        resolveHole: addHole,
+        passThrough: true,
+        placement: 'below',
+        resolveCardAnchor: addAnchor,
+        card: { text: OB_TEXT.payDate },
+        timerMs: infoDurationMs(OB_TEXT.payDate),
+        onTimeout: () => {
+          if (onboardingState.step !== 'pay_date') return;
+          setOnboardingStateAndUpdate(withOnboardingStep(onboardingState, 'pay_confirm'));
+        },
+      };
+    case 'pay_confirm':
+      return {
+        key: step,
+        resolveTarget: () => document.querySelector('.add-btn'),
+        resolveHole: addHole,
+        passThrough: true,
+        placement: 'below',
+        resolveCardAnchor: addAnchor,
+        card: { text: OB_TEXT.payConfirm },
+      };
+    case 'pay_status':
+      return {
+        key: step,
+        resolveTarget: paymentCoinTarget,
+        passThrough: false,
+        placement: 'auto',
+        card: { legend: 'payment-status', title: 'Статус платежа:' },
+        timerMs: infoDurationMs(OB_TEXT.payStatus),
+        onTimeout: () => {
+          if (onboardingState.step !== 'pay_status') return;
+          applyOnboardingState(completePayStatus(onboardingState));
+          updateOnboardingOverlay();
+        },
+      };
+    case 'pay_more':
+      return {
+        key: step,
+        mode: 'free',
+        pulse: true,
+        resolveTarget: navTarget('trainings'),
+        placement: 'nav',
+        card: { text: OB_TEXT.payMore },
+      };
+    case 'train_mark':
+      return {
+        key: step,
+        resolveTarget: topTrainingScaleTarget,
+        resolveCardAnchor: topTrainingCardTarget,
+        passThrough: true,
+        placement: 'below',
+        card: { text: OB_TEXT.trainMark },
+      };
+    case 'train_date':
+      return {
+        key: step,
+        resolveTarget: markDateTarget,
+        passThrough: true,
+        placement: 'below',
+        card: { text: OB_TEXT.trainDate },
+        timerMs: infoDurationMs(OB_TEXT.trainDate),
+        onTimeout: () => {
+          if (onboardingState.step !== 'train_date') return;
+          setOnboardingStateAndUpdate(completeTrainDate(onboardingState));
+        },
+      };
+    case 'train_finish':
+      return {
+        key: step,
+        mode: 'free',
+        pulse: true,
+        resolveTarget: navTarget('contracts'),
+        placement: 'nav',
+        card: { text: OB_TEXT.trainFinish },
+      };
+    case 'train_vedenie':
+      return {
+        key: step,
+        mode: 'free',
+        pulse: true,
+        resolveTarget: navTarget('contracts'),
+        placement: 'nav',
+        card: { text: OB_TEXT.trainVedenie },
+      };
+    case 'contracts_period':
+      return {
+        key: step,
+        resolveTarget: () => document.querySelector('.period-months'),
+        passThrough: false,
+        placement: 'below',
+        card: { text: OB_TEXT.contractsPeriod },
+        timerMs: infoDurationMs(OB_TEXT.contractsPeriod),
+        onTimeout: () => {
+          if (onboardingState.step !== 'contracts_period') return;
+          setOnboardingStateAndUpdate(withOnboardingStep(onboardingState, 'contracts_view'));
+        },
+      };
+    case 'contracts_view':
+      return {
+        key: step,
+        resolveTarget: () => $('contractSummary'),
+        passThrough: false,
+        placement: 'auto',
+        card: { text: OB_TEXT.contractsView },
+        timerMs: infoDurationMs(OB_TEXT.contractsView),
+        onTimeout: () => {
+          if (onboardingState.step !== 'contracts_view') return;
+          applyOnboardingState(completeContractsView(onboardingState));
+          updateOnboardingOverlay();
+          scheduleOnboardingRefresh();
+        },
+      };
+    case 'schedule_intro':
+      return {
+        key: step,
+        resolveTarget: () => document.querySelector('.schedule-top'),
+        passThrough: false,
+        placement: 'below',
+        card: { text: OB_TEXT.scheduleIntro },
+        timerMs: infoDurationMs(OB_TEXT.scheduleIntro),
+        onTimeout: () => {
+          if (onboardingState.step !== 'schedule_intro') return;
+          applyOnboardingState(completeScheduleIntro(onboardingState));
+          updateOnboardingOverlay();
+        },
+      };
+    case 'settings_hint':
+      return {
+        key: step,
+        resolveTarget: () => $('settingsToggle'),
+        passThrough: false,
+        placement: 'below',
+        card: { text: OB_TEXT.settingsHint },
+        timerMs: SETTINGS_HINT_MS,
+        onTimeout: () => {
+          if (onboardingState.step !== 'settings_hint') return;
+          applyOnboardingState(completeSettingsHint(onboardingState));
+          onboardingOverlay.hide();
+          if (!settingsDialog.open) openSettings();
+        },
+      };
+    default:
+      return null;
+  }
+}
+
+function cleanupOnboardingEdit() {
+  if (!onboardingEdit) return;
+  if (onboardingEdit.timer) clearTimeout(onboardingEdit.timer);
+  if (onboardingEdit.hint && onboardingEdit.hint.parentNode) onboardingEdit.hint.remove();
+  const dlg = $('editDialog');
+  if (dlg) dlg.classList.remove('ob-dialog-highlight');
+  onboardingEdit = null;
+}
+
+function cancelOnboardingEditAutoclose() {
+  if (!onboardingEdit || onboardingEdit.changed) return;
+  onboardingEdit.changed = true;
+  if (onboardingEdit.timer) {
+    clearTimeout(onboardingEdit.timer);
+    onboardingEdit.timer = null;
+  }
+}
+
+function startOnboardingEdit(p) {
+  onboardingPaymentId = p.id;
+  openEdit(p);
+  const form = $('editForm');
+  const old = form.querySelector('.ob-dialog-hint');
+  if (old) old.remove();
+  const hint = document.createElement('div');
+  hint.className = 'ob-dialog-hint';
+  hint.setAttribute('role', 'status');
+  const text = document.createElement('p');
+  text.className = 'ob-card-text';
+  text.textContent = OB_TEXT.payEdit;
+  hint.append(text);
+  form.insertBefore(hint, form.firstChild);
+  const dlg = $('editDialog');
+  dlg.classList.add('ob-dialog-highlight');
+  onboardingEdit = { paymentId: p.id, changed: false, timer: null, hint };
+  onboardingEdit.timer = setTimeout(() => {
+    if (!onboardingEdit || onboardingEdit.changed) return;
+    closeEdit();
+  }, EDIT_AUTOCLOSE_MS);
+}
+
+function ensureOnboardingEdit() {
+  if (onboardingEdit) return;
+  const dlg = $('editDialog');
+  if (dlg && dlg.open) return;
+  let p = onboardingPaymentId ? findPayment(onboardingPaymentId) : null;
+  if (!p) p = sortPaymentsNewest(payments)[0] || null;
+  if (!p) {
+    if (onboardingState.step === 'pay_edit') {
+      applyOnboardingState(completePayEdit(onboardingState));
+      updateOnboardingOverlay();
+    }
+    return;
+  }
+  startOnboardingEdit(p);
+}
+
+function normalizeOnboardingOnRestore() {
+  let step = onboardingState.step;
+  if (!step) return;
+  const hasTrainingPayments = payments.some((p) => isTrainingFormat(p));
+  if (PAY_FIELD_STEPS.includes(step) || step === 'pay_status' || step === 'pay_edit') {
+    const nameOk = Boolean($('addName') && $('addName').value.trim());
+    const amountOk = parseAmount($('addAmount') ? $('addAmount').value : '') !== null;
+    const formatOk = Boolean(normalizeFormat($('addFormat') ? $('addFormat').value : ''));
+    if (['pay_amount', 'pay_format', 'pay_date', 'pay_confirm'].includes(step) && !nameOk) step = 'pay_name';
+    else if (['pay_format', 'pay_date', 'pay_confirm'].includes(step) && !amountOk) step = 'pay_amount';
+    else if (['pay_date', 'pay_confirm'].includes(step) && !formatOk) step = 'pay_format';
+    if ((step === 'pay_status' || step === 'pay_edit') && !payments.length) step = 'pay_more';
+    if ((step === 'pay_status' || step === 'pay_edit') && payments.length && !onboardingPaymentId) {
+      onboardingPaymentId = sortPaymentsNewest(payments)[0].id;
+    }
+  } else if (step === 'train_mark' || step === 'train_date') {
+    if (!hasTrainingPayments) {
+      step = onboardingState.lessons.trainVedenieSeen ? null : 'train_vedenie';
+    } else if (!onboardingPaymentId) {
+      const top = sortPaymentsNewest(payments.filter((p) => isTrainingFormat(p)))[0];
+      if (top) onboardingPaymentId = top.id;
+    }
+  }
+  if (step !== onboardingState.step) applyOnboardingState(withOnboardingStep(onboardingState, step));
+}
+
+function updateOnboardingOverlay() {
+  if (!onboardingOverlay) return;
+  if (!onboardingActive || locked) {
+    onboardingOverlay.hide();
+    return;
+  }
+  const step = onboardingState.step;
+  if (!step) {
+    releaseOnboardingDate();
+    onboardingOverlay.hide();
+    return;
+  }
+  if (currentPage === 'instructions') {
+    if (onboardingOverlay.isActive()) onboardingOverlay.addHold('instructions');
+    return;
+  }
+  onboardingOverlay.removeHold('instructions');
+  if (step === 'pay_edit') {
+    onboardingOverlay.hide();
+    ensureOnboardingEdit();
+    return;
+  }
+  const needPage = stepPage(step);
+  if (needPage && needPage !== currentPage && !isFreeStep(step)) {
+    if (onboardingOverlay.isActive()) onboardingOverlay.addHold('route');
+    return;
+  }
+  onboardingOverlay.removeHold('route');
+  const cfg = buildOnboardingConfig(step);
+  if (!cfg) {
+    onboardingOverlay.hide();
+    return;
+  }
+  onboardingOverlay.show(cfg);
+}
+
+function onboardingOnRoute(page) {
+  if (!onboardingOverlay) return;
+  if (page === 'instructions') {
+    if (onboardingOverlay.isActive()) onboardingOverlay.addHold('instructions');
+    return;
+  }
+  onboardingOverlay.removeHold('instructions');
+  const hasTrainingPayments = payments.some((p) => isTrainingFormat(p));
+  const next = enterOnboardingPage(onboardingState, page, { hasTrainingPayments });
+  const changed =
+    next.step !== onboardingState.step ||
+    next.done !== onboardingState.done ||
+    next.lessons.payDone !== onboardingState.lessons.payDone ||
+    next.lessons.trainDone !== onboardingState.lessons.trainDone ||
+    next.lessons.trainVedenieSeen !== onboardingState.lessons.trainVedenieSeen ||
+    next.lessons.contractsDone !== onboardingState.lessons.contractsDone ||
+    next.lessons.scheduleIntroSeen !== onboardingState.lessons.scheduleIntroSeen ||
+    next.lessons.settingsHintSeen !== onboardingState.lessons.settingsHintSeen;
+  if (changed) {
+    applyOnboardingState(next);
+  }
+  if (onboardingActive) updateOnboardingOverlay();
+}
+
+function activateOnboardingAfterSplash() {
+  const splash = $('splash');
+  if (locked || (splash && !splash.hidden)) return;
+  onboardingActive = true;
+  normalizeOnboardingOnRestore();
+  syncOnboardingChrome();
+  updateOnboardingOverlay();
+}
+
+function deactivateOnboardingForLock() {
+  onboardingActive = false;
+  releaseOnboardingDate();
+  cleanupOnboardingEdit();
+  if (onboardingOverlay) {
+    onboardingOverlay.clearHolds();
+    onboardingOverlay.hide({ immediate: true });
+  }
+}
+
+function advancePayFieldStep(expected, nextStep) {
+  if (onboardingState.step !== expected) return;
+  setOnboardingStateAndUpdate(withOnboardingStep(onboardingState, nextStep));
+}
+
 /* ------------------------------ Доступ ------------------------------ */
 
 const ACCESS_URL = './access.json';
@@ -2137,7 +2707,7 @@ function setAppInert(value) {
 
 function showLock(message = '') {
   locked = true;
-  guideMode = false;
+  deactivateOnboardingForLock();
   stopSyncTimers();
   closeEdit();
   if (settingsDialog.open) closeSettings();
@@ -2162,14 +2732,11 @@ function hideLock() {
 
 function enterApp({ firstLogin = false } = {}) {
   hideLock();
-  guideMode = firstLogin;
-  // Первый вход по коду — ОПЛАТЫ с подсказкой; иначе — ТРЕНИРОВКИ без подсказок.
-  const target = firstLogin ? 'payments' : 'trainings';
+  // Обучение продолжается с сохранённого шага: после завершения — последняя основная страница.
+  const target = launchPage(onboardingState, { lastPage: loadLastPage() });
   if (pageFromHash() !== target || location.hash !== `#${target}`) {
     history.replaceState(null, '', `#${target}`);
     route();
-  } else {
-    syncPageGuides();
   }
   runSplash({ name: findAccessName(deviceHash, accessCodes) });
   startSync();
@@ -2270,12 +2837,10 @@ async function checkStoredAccess() {
     if (entry) prepareSyncIdentity(entry.id);
     updateSplashGreeting(findAccessName(deviceHash, accessCodes));
     hideLock();
-    guideMode = false;
-    if (pageFromHash() !== 'trainings' || location.hash !== '#trainings') {
-      history.replaceState(null, '', '#trainings');
+    const target = launchPage(onboardingState, { lastPage: loadLastPage() });
+    if (pageFromHash() !== target || location.hash !== `#${target}`) {
+      history.replaceState(null, '', `#${target}`);
       route();
-    } else {
-      syncPageGuides();
     }
     startSync();
     return;
@@ -2565,6 +3130,7 @@ function finishSplash(splash, runId) {
     const button = $('splashEnter');
     if (button) button.disabled = true;
     splashTimers = [];
+    activateOnboardingAfterSplash();
   }, SPLASH_FADE_MS));
 }
 
@@ -2801,10 +3367,65 @@ if (bottomNav) {
   bottomNav.addEventListener('click', (event) => {
     const link = event.target.closest('.nav-item');
     if (!link || locked) return;
+    // Закрытые во время обучения вкладки не издают звук и не уводят со страницы.
+    if (link.classList.contains('is-locked')) {
+      event.preventDefault();
+      return;
+    }
     const target = link.dataset.nav;
     if (target && target !== currentPage) playTap();
   });
 }
+
+// Обучение: переходы по мере заполнения формы оплаты (поля остаются доступны для естественного ввода).
+(function bindOnboardingAddForm() {
+  const name = $('addName');
+  const amount = $('addAmount');
+  const format = $('addFormat');
+  const date = $('addDate');
+  if (name) {
+    name.addEventListener('input', () => {
+      if (onboardingState.step === 'pay_name' && name.value.trim()) {
+        advancePayFieldStep('pay_name', 'pay_amount');
+      }
+    });
+  }
+  if (amount) {
+    amount.addEventListener('input', () => {
+      if (onboardingState.step === 'pay_amount' && parseAmount(amount.value) !== null) {
+        advancePayFieldStep('pay_amount', 'pay_format');
+      }
+    });
+  }
+  if (format) {
+    format.addEventListener('change', () => {
+      if (onboardingState.step === 'pay_format' && normalizeFormat(format.value)) {
+        advancePayFieldStep('pay_format', 'pay_date');
+      }
+    });
+  }
+  if (date) {
+    date.addEventListener('click', () => {
+      if (onboardingState.step === 'pay_date') holdOnboardingDate('pay_date');
+    });
+    date.addEventListener('change', () => releaseOnboardingDate());
+    date.addEventListener('blur', () => releaseOnboardingDate());
+    date.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') releaseOnboardingDate();
+    });
+  }
+})();
+
+// Если календарь даты оплаты закрыт кликом мимо — снимаем удержание таймера.
+document.addEventListener(
+  'pointerdown',
+  (event) => {
+    if (!onboardingDateHold || !onboardingOverlay || !onboardingOverlay.isActive()) return;
+    const field = document.querySelector('.add-date');
+    if (field && !field.contains(event.target)) releaseOnboardingDate();
+  },
+  true,
+);
 
 window.addEventListener('hashchange', route);
 
@@ -2829,6 +3450,14 @@ document.addEventListener('visibilitychange', () => {
 
 function init() {
   setSoundEnabled(soundEnabled);
+  onboardingOverlay = createOnboardingOverlay({
+    body: document.body,
+    onCardShow: () => {
+      if (!onboardingActive || locked) return;
+      playPick();
+    },
+  });
+  syncOnboardingChrome();
   applyTheme(theme, false);
   applyFontSize(fontSize, false);
   updateSoundToggle();

@@ -20,6 +20,13 @@ import {
   saveFontSize,
   loadSoundEnabled,
   saveSoundEnabled,
+  ONBOARDING_KEY,
+  LAST_PAGE_KEY,
+  MAIN_PAGES,
+  loadOnboarding,
+  saveOnboarding,
+  loadLastPage,
+  saveLastPage,
 } from '../js/storage.js';
 
 function makeStorage() {
@@ -262,4 +269,30 @@ test('звуки: ключ money.sound.v1, on/off, по умолчанию вк�
   assert.equal(loadSoundEnabled(), true);
   localStorage.setItem(SOUND_KEY, 'maybe');
   assert.equal(loadSoundEnabled(), true);
+});
+
+test('обучение и последняя страница: отдельные локальные ключи money.onboarding.v1 и money.lastPage.v1', () => {
+  globalThis.localStorage = makeStorage();
+  assert.equal(ONBOARDING_KEY, 'money.onboarding.v1');
+  assert.equal(LAST_PAGE_KEY, 'money.lastPage.v1');
+  assert.deepEqual(MAIN_PAGES, ['trainings', 'payments', 'schedule', 'contracts']);
+
+  assert.equal(loadOnboarding(), null);
+  assert.equal(loadLastPage(), null);
+
+  const state = { v: 1, done: false, step: 'pay_amount', lessons: { payDone: false } };
+  assert.equal(saveOnboarding(state), true);
+  assert.deepEqual(loadOnboarding(), state);
+  localStorage.setItem(ONBOARDING_KEY, 'not json');
+  assert.equal(loadOnboarding(), null);
+
+  assert.equal(saveLastPage('contracts'), true);
+  assert.equal(loadLastPage(), 'contracts');
+  localStorage.setItem(LAST_PAGE_KEY, 'instructions');
+  assert.equal(loadLastPage(), null);
+  localStorage.setItem(LAST_PAGE_KEY, 'totals');
+  assert.equal(loadLastPage(), null);
+  assert.equal(saveLastPage('instructions'), false);
+  assert.equal(saveLastPage(''), false);
+  assert.equal(loadLastPage(), null);
 });

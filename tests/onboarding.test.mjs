@@ -1,0 +1,311 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  ONBOARDING_VERSION,
+  EDIT_AUTOCLOSE_MS,
+  SETTINGS_HINT_MS,
+  CARD_REVEAL_MS,
+  CARD_LEAVE_MS,
+  infoDurationMs,
+  createInitialOnboardingState,
+  normalizeOnboardingState,
+  isOnboardingDone,
+  isPageAllowed,
+  isGearUnlocked,
+  needsScheduleIntro,
+  needsSettingsHint,
+  launchPage,
+  fallbackPage,
+  stepPage,
+  isFreeStep,
+  withOnboardingStep,
+  completePayStatus,
+  completePayEdit,
+  completeTrainMark,
+  completeTrainDate,
+  completeContractsPeriod,
+  completeContractsView,
+  completeScheduleIntro,
+  completeSettingsHint,
+  startSettingsHint,
+  enterOnboardingPage,
+  isTrainingStep,
+  isPaymentsStep,
+  isContractsStep,
+} from '../js/onboarding.js';
+
+/** Пройти оплату до шага pay_more. */
+function stateAtPayMore() {
+  let s = createInitialOnboardingState();
+  s = withOnboardingStep(s, 'pay_status');
+  s = completePayStatus(s);
+  s = completePayEdit(s);
+  return s;
+}
+
+/** Пройти обучение полностью (обычная ветка с тренировками). */
+function stateDone(hasTrainingPayments = true) {
+  let s = stateAtPayMore();
+  s = enterOnboardingPage(s, 'trainings', { hasTrainingPayments });
+  if (hasTrainingPayments) {
+    s = completeTrainMark(s);
+    s = completeTrainDate(s);
+  }
+  s = enterOnboardingPage(s, 'contracts');
+  s = completeContractsPeriod(s);
+  s = completeContractsView(s);
+  s = enterOnboardingPage(s, 'schedule');
+  s = completeScheduleIntro(s);
+  s = startSettingsHint(s);
+  s = completeSettingsHint(s);
+  return s;
+}
+
+test('тайминги: информационное окно 1,6 с + 0,05 с × знак, от 2,0 до 4,5 с', () => {
+  assert.equal(infoDurationMs(''), 2000);
+  assert.equal(infoDurationMs('а'), 2000);
+  assert.equal(infoDurationMs('1234567890'), 2100);
+  assert.equal(infoDurationMs('12345678901234567890'), 2600);
+  assert.equal(infoDurationMs('x'.repeat(200)), 4500);
+  assert.equal(SETTINGS_HINT_MS, 3000);
+  assert.equal(EDIT_AUTOCLOSE_MS, 3000);
+  assert.ok(CARD_REVEAL_MS > 0 && CARD_LEAVE_MS > 0);
+});
+
+test('normalizeOnboardingState: мусор → старт с ОПЛАТ, корректные поля сохраняются', () => {
+  const init = createInitialOnboardingState();
+  assert.equal(init.v, ONBOARDING_VERSION);
+  assert.equal(init.done, false);
+  assert.equal(init.step, 'pay_name');
+  assert.equal(init.lessons.payDone, false);
+
+  assert.deepEqual(normalizeOnboardingState(null), init);
+  assert.deepEqual(normalizeOnboardingState('bad'), init);
+  assert.deepEqual(normalizeOnboardingState({}), init);
+
+  const kept = normalizeOnboardingState({
+    step: 'contracts_view',
+    lessons: { payDone: true, trainDone: true, unknown: true },
+  });
+  assert.equal(kept.step, 'contracts_view');
+  assert.equal(kept.lessons.payDone, true);
+  assert.equal('unknown' in kept.lessons, false);
+  assert.equal(kept.lessons.contractsDone, false);
+
+  // Неизвестный шаг при отсутствии пройденных уроков — снова начало обучения.
+  assert.equal(normalizeOnboardingState({ step: 'nope' }).step, 'pay_name');
+  // done пересчитывается по урокам: без них оно не может быть true.
+  assert.equal(normalizeOnboardingState({ done: true }).done, false);
+});
+
+test('доступы в начале обучения: открыты только ОПЛАТЫ, вкладки и шестерёнка закрыты', () => {
+  const s = createInitialOnboardingState();
+  assert.equal(isPageAllowed(s, 'payments'), true);
+  assert.equal(isPageAllowed(s, 'trainings'), false);
+  assert.equal(isPageAllowed(s, 'contracts'), false);
+  assert.equal(isPageAllowed(s, 'schedule'), false);
+  assert.equal(isPageAllowed(s, 'instructions'), false);
+  assert.equal(isGearUnlocked(s), false);
+
+  assert.equal(stepPage('pay_name'), 'payments');
+  assert.equal(stepPage('pay_status'), 'payments');
+  assert.equal(stepPage('pay_more'), 'payments');
+  assert.equal(stepPage('train_mark'), 'trainings');
+  assert.equal(stepPage('train_finish'), 'trainings');
+  assert.equal(stepPage('train_vedenie'), 'trainings');
+  assert.equal(stepPage('contracts_period'), 'contracts');
+  assert.equal(stepPage('schedule_intro'), 'schedule');
+  assert.equal(stepPage('settings_hint'), null);
+  assert.equal(isPaymentsStep('pay_edit'), true);
+  assert.equal(isTrainingStep('train_date'), true);
+  assert.equal(isContractsStep('contracts_view'), true);
+  assert.equal(isFreeStep('pay_more'), true);
+  assert.equal(isFreeStep('train_finish'), true);
+  assert.equal(isFreeStep('pay_status'), false);
+});
+
+test('сценарий оплаты: шаги по цепочке, доступ к ТРЕНИРОВКАМ открывает pay_more', () => {
+  let s = createInitialOnboardingState();
+  s = withOnboardingStep(s, 'pay_amount');
+  s = withOnboardingStep(s, 'pay_format');
+  s = withOnboardingStep(s, 'pay_date');
+  s = withOnboardingStep(s, 'pay_confirm');
+  assert.equal(s.step, 'pay_confirm');
+  assert.equal(isPageAllowed(s, 'trainings'), false);
+
+  s = withOnboardingStep(s, 'pay_status');
+  assert.equal(isPageAllowed(s, 'trainings'), false);
+  s = completePayStatus(s);
+  assert.equal(s.step, 'pay_edit');
+  assert.equal(isPageAllowed(s, 'trainings'), false);
+  s = completePayEdit(s);
+  assert.equal(s.step, 'pay_more');
+  assert.equal(isPageAllowed(s, 'trainings'), true);
+
+  // Переход в ТРЕНИРОВКИ закрывает шаг оплаты и запускает обычное обучение.
+  const next = enterOnboardingPage(s, 'trainings', { hasTrainingPayments: true });
+  assert.equal(next.lessons.payDone, true);
+  assert.equal(next.step, 'train_mark');
+  assert.equal(isPageAllowed(next, 'contracts'), false);
+  assert.equal(isPageAllowed(next, 'schedule'), false);
+});
+
+test('ТРЕНИРОВКИ → КОНТРАКТЫ → РАСПИСАНИЕ → НАСТРОЙКИ: этапы открытия и завершение', () => {
+  let s = enterOnboardingPage(stateAtPayMore(), 'trainings', { hasTrainingPayments: true });
+  assert.equal(s.step, 'train_mark');
+
+  s = completeTrainMark(s);
+  assert.equal(s.step, 'train_date');
+  s = completeTrainDate(s);
+  assert.equal(s.step, 'train_finish');
+  // Вкладка КОНТРАКТЫ подсвечена и доступна, РАСПИСАНИЕ и шестерёнка ещё закрыты.
+  assert.equal(isPageAllowed(s, 'contracts'), true);
+  assert.equal(isPageAllowed(s, 'trainings'), true);
+  assert.equal(isPageAllowed(s, 'schedule'), false);
+  assert.equal(isGearUnlocked(s), false);
+
+  s = enterOnboardingPage(s, 'contracts');
+  assert.equal(s.lessons.trainDone, true);
+  assert.equal(s.step, 'contracts_period');
+  assert.equal(s.lessons.contractsDone, false);
+
+  s = completeContractsPeriod(s);
+  assert.equal(s.step, 'contracts_view');
+  s = completeContractsView(s);
+  assert.equal(s.step, null);
+  assert.equal(s.lessons.contractsDone, true);
+  // Сразу открываются РАСПИСАНИЕ и шестерёнка настроек.
+  assert.equal(isPageAllowed(s, 'schedule'), true);
+  assert.equal(isPageAllowed(s, 'instructions'), true);
+  assert.equal(isGearUnlocked(s), true);
+  assert.equal(needsScheduleIntro(s), true);
+  assert.equal(needsSettingsHint(s), true);
+  assert.equal(isOnboardingDone(s), false);
+
+  // Первое открытие РАСПИСАНИЯ — окно о возможностях.
+  s = enterOnboardingPage(s, 'schedule');
+  assert.equal(s.step, 'schedule_intro');
+  s = completeScheduleIntro(s);
+  assert.equal(s.step, null);
+  assert.equal(s.lessons.scheduleIntroSeen, true);
+  assert.equal(isOnboardingDone(s), false);
+
+  // Первое нажатие шестерёнки — подсказка на 3 секунды, затем настройки.
+  assert.equal(needsSettingsHint(s), true);
+  s = startSettingsHint(s);
+  assert.equal(s.step, 'settings_hint');
+  assert.equal(isOnboardingDone(s), false);
+  s = completeSettingsHint(s);
+  assert.equal(s.step, null);
+  assert.equal(s.done, true);
+  assert.equal(isOnboardingDone(s), true);
+  assert.equal(isPageAllowed(s, 'trainings'), true);
+  assert.equal(isPageAllowed(s, 'schedule'), true);
+  assert.equal(isPageAllowed(s, 'instructions'), true);
+
+  // Повторное нажатие шестерёнки и повторный вход в РАСПИСАНИЕ ничего не запускают.
+  assert.equal(needsSettingsHint(s), false);
+  assert.equal(startSettingsHint(s).step, null);
+  assert.equal(enterOnboardingPage(s, 'schedule').step, null);
+});
+
+test('ветка «только ведение»: окно в ТРЕНИРОВКАХ, КОНТРАКТЫ подсвечены, позже — обычное обучение', () => {
+  let s = enterOnboardingPage(stateAtPayMore(), 'trainings', { hasTrainingPayments: false });
+  assert.equal(s.step, 'train_vedenie');
+  assert.equal(s.lessons.trainVedenieSeen, false);
+  // Вкладка КОНТРАКТЫ уже доступна и подсвечивается.
+  assert.equal(isPageAllowed(s, 'contracts'), true);
+  assert.equal(isPageAllowed(s, 'schedule'), false);
+  assert.equal(isGearUnlocked(s), false);
+
+  // Позже появился тренировочный формат и пользователь вернулся в ТРЕНИРОВКИ — обычное обучение со шкалой.
+  const withTraining = enterOnboardingPage(s, 'trainings', { hasTrainingPayments: true });
+  assert.equal(withTraining.step, 'train_mark');
+  assert.equal(withTraining.lessons.trainVedenieSeen, false);
+
+  // Если осталось только ведение и пользователь уже ушёл в КОНТРАКТЫ.
+  const vedenie = enterOnboardingPage(s, 'contracts');
+  assert.equal(vedenie.lessons.trainVedenieSeen, true);
+  assert.equal(vedenie.step, 'contracts_period');
+  let done = completeContractsView(completeContractsPeriod(vedenie));
+  assert.equal(isOnboardingDone(done), false);
+  done = completeScheduleIntro(enterOnboardingPage(done, 'schedule'));
+  done = completeSettingsHint(startSettingsHint(done));
+  assert.equal(isOnboardingDone(done), true);
+  // Урок «только ведение» засчитан: без тренировочных форматов обучение не повторяется.
+  assert.equal(enterOnboardingPage(done, 'trainings', { hasTrainingPayments: false }).step, null);
+  // Если позже добавили тренировочный формат и вернулись в ТРЕНИРОВКИ — обычное обучение со шкалой
+  // запускается, даже если КОНТРАКТЫ (и всё остальное) уже пройдены.
+  const later = enterOnboardingPage(done, 'trainings', { hasTrainingPayments: true });
+  assert.equal(later.step, 'train_mark');
+  assert.equal(later.lessons.contractsDone, true);
+  // После шкалы КОНТРАКТЫ уже пройдены — повторного обучения контрактам нет, обучение завершено.
+  const laterFinish = completeTrainDate(completeTrainMark(later));
+  const laterContracts = enterOnboardingPage(laterFinish, 'contracts');
+  assert.equal(laterContracts.step, null);
+  assert.equal(laterContracts.lessons.trainDone, true);
+  assert.equal(isOnboardingDone(laterContracts), true);
+
+  // А если тренировочный формат добавили ДО завершения (КОНТРАКТЫ уже пройдены, обучение завершено не полностью):
+  let partial = completeContractsView(completeContractsPeriod(enterOnboardingPage(s, 'contracts')));
+  assert.equal(isOnboardingDone(partial), false);
+  partial = enterOnboardingPage(partial, 'trainings', { hasTrainingPayments: true });
+  assert.equal(partial.step, 'train_mark');
+  assert.equal(partial.lessons.contractsDone, true);
+  // КОНТРАКТЫ уже пройдены — после шкалы сразу к данным, без повторного обучения контрактам.
+  partial = completeTrainDate(completeTrainMark(partial));
+  partial = enterOnboardingPage(partial, 'contracts');
+  assert.equal(partial.lessons.trainDone, true);
+  assert.equal(partial.step, null);
+  assert.equal(isGearUnlocked(partial), true);
+});
+
+test('восстановление после перезагрузки: launchPage/fallbackPage ведут на шаг или последнюю страницу', () => {
+  // После завершения обучения — последняя основная страница, по умолчанию ТРЕНИРОВКИ.
+  const done = stateDone(true);
+  assert.equal(launchPage(done, { lastPage: 'payments' }), 'payments');
+  assert.equal(launchPage(done, { lastPage: 'contracts' }), 'contracts');
+  assert.equal(launchPage(done, { lastPage: 'schedule' }), 'schedule');
+  assert.equal(launchPage(done, { lastPage: null }), 'trainings');
+  assert.equal(launchPage(done, { lastPage: 'instructions' }), 'trainings');
+  assert.equal(fallbackPage(done, { lastPage: 'payments' }), 'payments');
+  assert.equal(fallbackPage(done, { lastPage: 'bogus' }), 'trainings');
+
+  // Во время обучения — страница текущего шага.
+  assert.equal(launchPage(createInitialOnboardingState(), { lastPage: 'contracts' }), 'payments');
+  assert.equal(launchPage(withOnboardingStep(createInitialOnboardingState(), 'pay_confirm')), 'payments');
+  assert.equal(launchPage(stateAtPayMore(), { lastPage: 'payments' }), 'payments');
+  const train = completeTrainMark(enterOnboardingPage(stateAtPayMore(), 'trainings', { hasTrainingPayments: true }));
+  assert.equal(launchPage(train, { lastPage: 'payments' }), 'trainings');
+  assert.equal(fallbackPage(train, { lastPage: 'payments' }), 'trainings');
+  let contracts = completeContractsView(completeContractsPeriod(enterOnboardingPage(
+    completeTrainDate(train),
+    'contracts',
+  )));
+  assert.equal(launchPage(contracts, { lastPage: 'payments' }), 'payments');
+  assert.equal(fallbackPage(contracts, { lastPage: 'payments' }), 'payments');
+  assert.equal(launchPage(completeScheduleIntro(enterOnboardingPage(contracts, 'schedule'))), 'trainings');
+  // Незавершённая подсказка настроек не привязывает к странице — возвращаемся на последнюю.
+  assert.equal(launchPage(startSettingsHint(contracts), { lastPage: 'schedule' }), 'schedule');
+});
+
+test('закрытая страница во время обучения перенаправляется на допустимую', () => {
+  const s = createInitialOnboardingState();
+  assert.equal(isPageAllowed(s, 'instructions'), false);
+  const afterPay = stateAtPayMore();
+  assert.equal(fallbackPage(afterPay, { lastPage: 'trainings' }), 'payments');
+  const onlyVedenie = enterOnboardingPage(afterPay, 'trainings', { hasTrainingPayments: false });
+  assert.equal(fallbackPage(onlyVedenie, { lastPage: 'payments' }), 'trainings');
+  assert.equal(isPageAllowed(onlyVedenie, 'schedule'), false);
+});
+
+test('ветка «только ведение» без добавления тренировок: после КОНТРАКТОВ идём дальше, не застревая', () => {
+  let s = enterOnboardingPage(stateAtPayMore(), 'trainings', { hasTrainingPayments: false });
+  s = enterOnboardingPage(s, 'trainings', { hasTrainingPayments: false });
+  assert.equal(s.step, 'train_vedenie');
+  s = enterOnboardingPage(s, 'contracts');
+  assert.equal(s.step, 'contracts_period');
+  s = completeContractsView(completeContractsPeriod(s));
+  assert.equal(isPageAllowed(s, 'schedule'), true);
+  assert.equal(needsScheduleIntro(s), true);
+});

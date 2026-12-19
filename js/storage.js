@@ -21,6 +21,11 @@ export const SYNC_KEY = 'money.sync.v1';
 export const SCHEDULE_KEY = 'money.schedule.v1';
 export const FONT_SIZE_KEY = 'money.font.v1';
 export const SOUND_KEY = 'money.sound.v1';
+export const ONBOARDING_KEY = 'money.onboarding.v1';
+export const LAST_PAGE_KEY = 'money.lastPage.v1';
+
+/** Основные страницы приложения (без инструкции) — их можно запоминать как последнюю. */
+export const MAIN_PAGES = ['trainings', 'payments', 'schedule', 'contracts'];
 
 /** Размеры текста: мелкий (12), средний (14), крупный (16). */
 export const FONT_SIZES = ['small', 'medium', 'large'];
@@ -318,6 +323,48 @@ export function loadSoundEnabled() {
 export function saveSoundEnabled(enabled) {
   try {
     localStorage.setItem(SOUND_KEY, enabled ? 'on' : 'off');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Сохранённое состояние первого обучения (сырое; нормализуется в onboarding.js). */
+export function loadOnboarding() {
+  try {
+    const raw = localStorage.getItem(ONBOARDING_KEY);
+    if (!raw) return null;
+    const data = JSON.parse(raw);
+    return data && typeof data === 'object' ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveOnboarding(state) {
+  try {
+    localStorage.setItem(ONBOARDING_KEY, JSON.stringify(state));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Последняя открытая основная страница (trainings|payments|schedule|contracts) или null. */
+export function loadLastPage() {
+  try {
+    const value = localStorage.getItem(LAST_PAGE_KEY);
+    if (MAIN_PAGES.includes(value)) return value;
+  } catch {
+    /* игнорируем */
+  }
+  return null;
+}
+
+export function saveLastPage(page) {
+  if (!MAIN_PAGES.includes(page)) return false;
+  try {
+    localStorage.setItem(LAST_PAGE_KEY, page);
     return true;
   } catch {
     return false;
