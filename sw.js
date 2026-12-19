@@ -1,7 +1,7 @@
 // Service worker: офлайн-кэш (network-first с фолбэком из кэша).
 // При изменении списка файлов обновить PRECACHE и VERSION.
 
-const VERSION = 'v27';
+const VERSION = 'v28';
 const CACHE_PREFIX = 'money-';
 const LEGACY_PREFIX = 'kirill-finance-';
 const CACHE = `${CACHE_PREFIX}${VERSION}`;
@@ -15,6 +15,8 @@ const PRECACHE = [
   './js/config.js',
   './js/app.js',
   './js/onboarding.js',
+  './js/subscription.js',
+  './js/admin.js',
   './js/logic.js',
   './js/storage.js',
   './js/sync.js',

@@ -27,6 +27,9 @@ import {
   saveOnboarding,
   loadLastPage,
   saveLastPage,
+  LICENSE_KEY,
+  loadLicense,
+  saveLicense,
 } from '../js/storage.js';
 
 function makeStorage() {
@@ -295,4 +298,30 @@ test('обучение и последняя страница: отдельны�
   assert.equal(saveLastPage('instructions'), false);
   assert.equal(saveLastPage(''), false);
   assert.equal(loadLastPage(), null);
+});
+
+test('лицензия: локальный кэш money.license.v1 (сохранение, чтение, очистка)', () => {
+  globalThis.localStorage = makeStorage();
+  assert.equal(LICENSE_KEY, 'money.license.v1');
+  assert.equal(loadLicense(), null);
+
+  const license = {
+    id: 3,
+    name: 'Пётр',
+    status: 'open',
+    admin: false,
+    plan: '3m',
+    subStart: '2026-12-19',
+    subEnd: '2027-03-19',
+    serverNow: 1000,
+    cachedAt: 2000,
+  };
+  assert.equal(saveLicense(license), true);
+  assert.deepEqual(loadLicense(), license);
+  localStorage.setItem(LICENSE_KEY, 'bad json');
+  assert.equal(loadLicense(), null);
+  saveLicense(license);
+  assert.equal(saveLicense(null), true);
+  assert.equal(loadLicense(), null);
+  assert.equal(localStorage.getItem(LICENSE_KEY), null);
 });

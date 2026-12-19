@@ -5,6 +5,7 @@
 
 import { normalizePayment, normalizeTraining, normalizeTombstone } from './storage.js';
 import { isTrainingFormat } from './logic.js';
+import { normalizeCode } from './codes.js';
 import { SYNC_URL } from './config.js';
 
 const REQUEST_TIMEOUT_MS = 20000;
@@ -274,4 +275,60 @@ export async function pushSnapshot(id, code, payments, trainings = []) {
   } catch {
     return { ok: false, error: 'request_failed' };
   }
+}
+
+/* --------------------- Доступ и администрирование --------------------- */
+
+async function postAction(payload) {
+  if (!syncEnabled()) return { ok: false, error: 'disabled' };
+  try {
+    const text = await requestText(SYNC_URL.trim(), {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(payload),
+    });
+    if (text === null) return null;
+    let data;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      return null;
+    }
+    return data && typeof data === 'object' ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Проверка/активация кода на сервере. Возвращает ответ с action: 'access'
+ * (в т.ч. { ok:false, error:'forbidden' }), либо { ok:false, error:'unsupported' } —
+ * если сервер ещё старой версии и не знает про доступы.
+ */
+export async function fetchLicense(code) {
+  const data = await postAction({ action: 'access', code: normalizeCode(code) });
+  if (!data) return { ok: false, error: 'request_failed' };
+  if (data.action !== 'access') return { ok: false, error: 'unsupported' };
+  return data;
+}
+
+export async function adminList(code) {
+  const data = await postAction({ action: 'admin_list', code: normalizeCode(code) });
+  if (!data) return { ok: false, error: 'request_failed' };
+  if (data.action !== 'admin_list') return { ok: false, error: 'unsupported' };
+  return data;
+}
+
+export async function adminCreate(code, count = 1) {
+  const data = await postAction({ action: 'admin_create', code: normalizeCode(code), count });
+  if (!data) return { ok: false, error: 'request_failed' };
+  if (data.action !== 'admin_create') return { ok: false, error: 'unsupported' };
+  return data;
+}
+
+export async function adminUpdate(code, payload = {}) {
+  const data = await postAction({ action: 'admin_update', code: normalizeCode(code), ...payload });
+  if (!data) return { ok: false, error: 'request_failed' };
+  if (data.action !== 'admin_update') return { ok: false, error: 'unsupported' };
+  return data;
 }

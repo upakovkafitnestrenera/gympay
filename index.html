@@ -222,6 +222,19 @@
       <div class="schedule-body" id="scheduleBody"></div>
     </section>
 
+    <!-- ===================== ДОСТУПЫ (только владелец) ===================== -->
+    <section class="page page-access" id="page-access" data-page="access" hidden>
+      <div class="access-top">
+        <div class="access-summary" id="accessSummary"></div>
+        <div class="access-toolbar">
+          <input class="inp access-search" id="accessSearch" type="search" placeholder="поиск по имени или коду" aria-label="Поиск по имени или коду" autocomplete="off" autocapitalize="off" spellcheck="false">
+          <button type="button" class="btn btn-primary access-new-btn" id="accessNewBtn">+ Код</button>
+        </div>
+        <div class="access-filters" id="accessFilters" role="tablist" aria-label="Фильтр доступов"></div>
+      </div>
+      <div class="access-body" id="accessBody"></div>
+    </section>
+
     <!-- ===================== ИНСТРУКЦИЯ ===================== -->
     <section class="page page-instructions" id="page-instructions" data-page="instructions" hidden>
       <div class="instructions-top">
@@ -254,6 +267,18 @@
           <li>Первое обучение (один раз на устройстве): подсказки по шагам ведут через имя, сумму, формат, дату и монетку; затем откроется окно редактирования новой записи, а после него — вкладка ТРЕНИРОВКИ. Обучение обязательное — кнопки «Пропустить» нет; при перезагрузке оно продолжается с того же шага.</li>
           <li>Звуки: добавление оплаты — звук падающей монеты; снятие галочки в строке — короткий звон, повторная установка галочки — звук монеты.</li>
           <li>Резервная копия, синхронизация и остальные настройки — под шестерёнкой справа вверху.</li>
+        </ul>
+      </div>
+
+      <div class="panel help-panel">
+        <h2 class="help-title">ПОДПИСКА</h2>
+        <ul class="help-list">
+          <li>Первое включение кода запускает тестовый период — 3 дня (72 часа).</li>
+          <li>Когда тестовый период заканчивается, открывается окно выбора тарифа: 1 месяц, 3 месяца, 6 месяцев или 12 месяцев. Пока окно открыто, остальное приложение недоступно.</li>
+          <li>Выберите тариф и нажмите «Связаться в Telegram» — откроется чат с готовым сообщением. После оплаты доступ открывается автоматически; если уже оплатили, нажмите «Проверить доступ» или откройте приложение заново.</li>
+          <li>Подписку можно продлить заранее — срок добавится к текущему окончанию.</li>
+          <li>Статус и срок доступа видны в настройках, в разделе «Доступ».</li>
+          <li>Без интернета приложение работает до конца оплаченного или тестового срока; после его окончания появится окно выбора тарифа.</li>
         </ul>
       </div>
 
@@ -298,7 +323,7 @@
           <li><strong>Синхронизация:</strong> показано состояние и кнопка «Синхронизировать сейчас». Автоматическая синхронизация продолжает работать, когда есть интернет.</li>
           <li><strong>Инструкция</strong> открывается из настроек. В нижнем меню четыре вкладки: ТРЕНИРОВКИ, ОПЛАТЫ, РАСПИСАНИЕ, КОНТРАКТЫ.</li>
           <li><strong>О приложении:</strong> название, версия и установка. Если браузер поддерживает установку, появится кнопка «Установить приложение»; иначе показана подсказка для Android и iPhone.</li>
-          <li><strong>Код доступа и устройство:</strong> «Выйти на этом устройстве» отвязывает код на этом телефоне и снова показывает экран входа. Оплаты, отметки, расписание, доступ, пройденное обучение и последняя открытая страница на устройстве сохраняются; чтобы вернуться, введите код заново.</li>
+          <li><strong>Доступ:</strong> показаны статус подписки или тестового периода и срок действия; ниже — «Выйти на этом устройстве»: с подтверждением отвязывает код на этом телефоне и снова показывает экран входа (оплаты, отметки, расписание, пройденное обучение и последняя страница остаются на устройстве).</li>
           <li><strong>Сбросить настройки:</strong> возвращает тёмную тему, средний размер текста и часы календаря по умолчанию. Оплаты, отметки, расписание, доступ, пройденное обучение и последняя открытая страница не удаляются.</li>
         </ul>
       </div>
@@ -323,6 +348,7 @@
           <li>При первом входе на устройстве запускается обязательное обучение: сначала открываются ОПЛАТЫ, затем по шагам открываются ТРЕНИРОВКИ, КОНТРАКТЫ, РАСПИСАНИЕ и настройки; остальные вкладки до поры закрыты. Кнопки «Пропустить» нет, при перезагрузке обучение продолжается с текущего шага. Если есть только ведение, в ТРЕНИРОВКАХ показывается подсказка о формате персональных тренировок.</li>
           <li>После обучения и при следующих запусках открывается последняя основная страница, на которой вы были (ТРЕНИРОВКИ, ОПЛАТЫ, РАСПИСАНИЕ или КОНТРАКТЫ); по умолчанию — ТРЕНИРОВКИ. Страница инструкции не запоминается. Обучение проходится один раз на устройстве; «Сброс настроек» и выход его не сбрасывают.</li>
           <li>Если после обновления приложение попросит код ещё раз — введите его: это нужно для сохранения данных.</li>
+  <li>После первой активации кода начинается тестовый период — 3 дня; когда он заканчивается, приложение показывает окно выбора тарифа (см. раздел «ПОДПИСКА»).</li>
           <li>Если доступ по коду закрыт, приложение снова попросит ввести код.</li>
           <li>Вводить можно с дефисами или без, регистр не важен. Инструкция открывается из настроек — шестерёнка справа вверху; нажатие на логотип в шапке её не открывает. На странице инструкции кнопка «← Назад» возвращает на предыдущую страницу.</li>
           <li>Выйти с устройства можно в настройках → «Код доступа и устройство» → «Выйти на этом устройстве».</li>
@@ -387,6 +413,13 @@
         <path d="M8.3 8.4l1.5 1.5 3-3.2M14.2 9.4h2.4M8.5 14h7M8.5 17h4.5"></path>
       </svg>
       <span>КОНТРАКТЫ</span>
+    </a>
+    <a class="nav-item nav-access" href="#access" data-nav="access" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="8" cy="12" r="3.6"></circle>
+        <path d="M11.6 12H21M17.2 12v3.2M20 12v2.4"></path>
+      </svg>
+      <span>ДОСТУПЫ</span>
     </a>
   </nav>
 
@@ -495,6 +528,11 @@
       <div class="settings-section-label">Доступ</div>
       <div class="settings-card">
         <div class="settings-block">
+          <div class="settings-title" id="subscriptionStatus">Проверка доступа…</div>
+          <p class="settings-hint" id="subscriptionHint"></p>
+        </div>
+        <div class="settings-divider"></div>
+        <div class="settings-block">
           <div class="settings-title">Код доступа и устройство</div>
           <p class="settings-hint" id="deviceHint">Код доступа привязан к этому устройству. Данные на телефоне сохранятся.</p>
           <div class="settings-actions">
@@ -505,7 +543,7 @@
 
       <div class="settings-card settings-reset-card">
         <div class="settings-block">
-          <p class="settings-hint">Вернуть тёмную тему, средний размер текста и часы календаря по умолчанию. Оплаты, отметки, расписание и доступ не удаляются.</p>
+          <p class="settings-hint">Вернуть тёмную тему, средний размер текста и часы календаря по умолчанию. Оплаты, отметки, расписание, доступ и подписка не удаляются.</p>
           <div class="settings-actions">
             <button type="button" class="btn btn-ghost settings-action" id="resetSettingsBtn">Сбросить настройки</button>
           </div>
@@ -615,6 +653,91 @@
       </div>
     </form>
   </dialog>
+
+  <!-- Доступы владельца: редактирование кода -->
+  <dialog class="sheet" id="accessDialog" aria-labelledby="accessDialogTitle">
+    <form class="sheet-form" id="accessForm" autocomplete="off" novalidate>
+      <h2 class="sheet-title" id="accessDialogTitle">Доступ</h2>
+      <div class="access-code-row">
+        <span class="access-code" id="accessDialogCode">—</span>
+        <button type="button" class="btn btn-ghost btn-mini" id="accessCopyCode">Копировать</button>
+      </div>
+      <label class="form-field">
+        <span class="form-label">имя</span>
+        <input class="inp inp-block" id="accessName" type="text" maxlength="60" autocomplete="off" autocapitalize="words">
+      </label>
+      <label class="form-field">
+        <span class="form-label">заметка</span>
+        <input class="inp inp-block" id="accessNote" type="text" maxlength="120" autocomplete="off" placeholder="фамилия, телефон, комментарий">
+      </label>
+      <div class="access-toggle-row">
+        <span class="settings-label">Доступ открыт</span>
+        <button id="accessOpenToggle" class="theme-switch" type="button" role="switch" aria-checked="true" aria-label="Доступ открыт">
+          <span class="theme-switch-knob"></span>
+        </button>
+      </div>
+      <label class="form-field">
+        <span class="form-label">тариф</span>
+        <span class="block-field">
+          <select class="inp inp-block block-select" id="accessPlan" aria-label="тариф">
+            <option value="">Только тестовый период</option>
+            <option value="1m">1 месяц</option>
+            <option value="3m">3 месяца</option>
+            <option value="6m">6 месяцев</option>
+            <option value="12m">12 месяцев</option>
+            <option value="free">Свободный доступ</option>
+          </select>
+          <svg class="block-caret" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4"></path></svg>
+        </span>
+      </label>
+      <div class="access-start" id="accessStartWrap" hidden>
+        <label class="form-field">
+          <span class="form-label">начало подписки</span>
+          <span class="date-field date-field-block" data-date-field>
+            <input class="date-native" id="accessStart" type="date" aria-label="Начало подписки">
+            <span class="date-text" data-date-text="accessStart" aria-hidden="true"></span>
+          </span>
+        </label>
+        <button type="button" class="access-extend-toggle" id="accessExtendToggle" role="switch" aria-checked="false" hidden>Продлить от текущего окончания</button>
+      </div>
+      <p class="settings-hint access-period" id="accessPeriodPreview"></p>
+      <button type="button" class="access-reset-link" id="accessResetTrial" hidden>Сбросить тестовый период</button>
+      <div class="sheet-error" id="accessError" role="alert" hidden></div>
+      <div class="sheet-actions">
+        <span class="sheet-actions-spacer"></span>
+        <button type="button" class="btn btn-ghost" id="accessCancel">Отмена</button>
+        <button type="submit" class="btn btn-primary" id="accessSave">Сохранить</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Доступы владельца: новый код -->
+  <dialog class="sheet" id="newCodeDialog" aria-labelledby="newCodeTitle">
+    <div class="sheet-form">
+      <h2 class="sheet-title" id="newCodeTitle">Новый код</h2>
+      <div class="new-code-box" id="newCodeValue">XXXX-XXXX-XXXX</div>
+      <p class="settings-hint">Передайте клиенту код и ссылку. После первой активации начнётся тестовый период 3 дня.</p>
+      <div class="sheet-actions new-code-actions">
+        <button type="button" class="btn btn-ghost" id="newCodeCopy">Копировать код</button>
+        <button type="button" class="btn btn-primary" id="newCodeCopyMessage">Копировать сообщение</button>
+      </div>
+      <button type="button" class="btn btn-ghost new-code-done" id="newCodeDone">Готово</button>
+    </div>
+  </dialog>
+
+  <!-- Банер окончания тестового периода или подписки -->
+  <div class="paywall" id="paywall" role="dialog" aria-modal="true" aria-labelledby="paywallTitle" hidden>
+    <div class="paywall-card">
+      <img class="paywall-logo" src="icons/logo-source.png" width="64" height="64" alt="">
+      <h2 class="paywall-title" id="paywallTitle">Доступ к Gym&amp;Pay</h2>
+      <p class="paywall-sub" id="paywallSub">Пробный период завершён. Выберите тариф — доступ откроется после оплаты.</p>
+      <div class="paywall-plans" id="paywallPlans" role="radiogroup" aria-label="Тариф"></div>
+      <button type="button" class="btn btn-primary paywall-cta" id="paywallCta">Связаться в Telegram</button>
+      <button type="button" class="btn btn-ghost paywall-check" id="paywallCheck">Проверить доступ</button>
+      <p class="paywall-note" id="paywallNote">После оплаты доступ откроется автоматически. Если уже оплатили — нажмите «Проверить доступ».</p>
+      <button type="button" class="paywall-link" id="paywallSwitchCode">Ввести другой код</button>
+    </div>
+  </div>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 

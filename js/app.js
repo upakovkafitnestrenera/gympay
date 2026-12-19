@@ -78,6 +78,8 @@ import {
   saveOnboarding,
   loadLastPage,
   saveLastPage,
+  loadLicense,
+  saveLicense,
   MAIN_PAGES,
 } from './storage.js';
 import {
@@ -88,6 +90,7 @@ import {
   verifyAccessCode,
   normalizeCode,
   formatCode,
+  hashCode,
 } from './codes.js';
 import { renderMoneyChart, renderTrainingsChart, clearChart, monthTitle } from './charts.js';
 import {
@@ -141,15 +144,31 @@ import {
   mergeSyncRecords,
   syncListCoveredBy,
   splitSyncSnapshot,
+  fetchLicense,
 } from './sync.js';
+import {
+  PLANS,
+  normalizeLicense,
+  parseLicenseResponse,
+  effectiveNow,
+  licenseState,
+  isActiveLicenseState,
+  isAdminLicense,
+  licenseStatusText,
+  licenseHintText,
+  formatRub,
+  telegramUrl,
+} from './subscription.js';
+import { createAdminPage } from './admin.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
-const PAGES = ['trainings', 'payments', 'schedule', 'contracts', 'instructions'];
+const PAGES = ['trainings', 'payments', 'schedule', 'contracts', 'access', 'instructions'];
 const TITLES = {
   trainings: 'ТРЕНИРОВКИ',
   payments: 'ОПЛАТЫ',
   schedule: 'РАСПИСАНИЕ',
   contracts: 'КОНТРАКТЫ',
+  access: 'ДОСТУПЫ',
   instructions: 'ИНСТРУКЦИЯ',
 };
 const APP_NAME = 'Gym&Pay';
@@ -198,6 +217,15 @@ let accessLoadPromise = null;
 let locked = true;
 let checkingCode = false;
 let appReady = false;
+let license = normalizeLicense(loadLicense());
+let licenseCheckPromise = null;
+let legacyMode = false;
+let paywallActive = false;
+let paywallPlan = '12m';
+let paywallBusy = false;
+let paywallTimer = null;
+let onboardingPendingActivate = false;
+let adminPage = null;
 let localSeq = 0;
 let syncTimer = null;
 let syncTimerPull = false;
@@ -422,8 +450,13 @@ function route() {
   } else if (location.hash === '#accounting') {
     history.replaceState(null, '', '#schedule');
   }
+  // Страница «Доступы» — только для устройства владельца с завершённым обучением.
+  if (page === 'access' && !(isAdminLicense(license) && onboardingState.done)) {
+    page = fallbackPage(onboardingState, { lastPage: loadLastPage() });
+    history.replaceState(null, '', `#${page}`);
+  }
   // Во время незавершённого обучения закрытые страницы недоступны: уводим на допустимую.
-  if (!locked && !isPageAllowed(onboardingState, page)) {
+  if (!locked && page !== 'access' && !isPageAllowed(onboardingState, page)) {
     page = fallbackPage(onboardingState, { lastPage: loadLastPage() });
     history.replaceState(null, '', `#${page}`);
   }
@@ -444,9 +477,12 @@ function route() {
   else if (page === 'payments') renderPayments();
   else if (page === 'schedule') renderSchedule();
   else if (page === 'contracts') renderContracts({ scrollToData: true });
+  else if (page === 'access') {
+    if (adminPage) adminPage.render();
+  }
   window.scrollTo(0, 0);
   if (!locked && MAIN_PAGES.includes(page)) saveLastPage(page);
-  if (!locked) onboardingOnRoute(page);
+  if (!locked && page !== 'access') onboardingOnRoute(page);
 }
 
 /* ------------------------------ ТРЕНИРОВКИ ------------------------------ */
@@ -1149,6 +1185,7 @@ function refreshSettingsUi() {
   initScheduleControls();
   syncScheduleControls();
   updateSyncPanel();
+  updateSubscriptionUi();
   updateInstallUi();
 }
 
@@ -1268,14 +1305,7 @@ $('logoutBtn').addEventListener('click', () => {
     'Выйти на этом устройстве? Для входа снова понадобится код доступа. Оплаты, отметки тренировок и расписание сохранятся на устройстве.',
   );
   if (!ok) return;
-  saveDeviceCodeHash(null);
-  saveDeviceCode(null);
-  deviceHash = null;
-  deviceCode = null;
-  stopSyncTimers();
-  syncMeta = { id: null, pending: false, serverUpdatedAt: null };
-  saveSyncMeta(syncMeta);
-  lastSyncResult = null;
+  resetDeviceAccess();
   closeSettings();
   showLock('Введите код доступа, чтобы снова войти на этом устройстве.');
 });
@@ -2226,6 +2256,7 @@ function syncOnboardingChrome() {
     gear.classList.toggle('is-locked', !unlocked);
     gear.setAttribute('aria-disabled', String(!unlocked));
   }
+  syncAdminChrome();
 }
 
 function scheduleOnboardingRefresh() {
@@ -2698,11 +2729,326 @@ function showLockError(message) {
   err.hidden = !message;
 }
 
-function setAppInert(value) {
+function currentGreetingName() {
+  if (license && license.name) return license.name;
+  return findAccessName(deviceHash, accessCodes);
+}
+
+function setAppInert() {
+  const value = locked || paywallActive;
   for (const el of document.querySelectorAll('.appbar, #main, .bottom-nav')) {
     if (value) el.setAttribute('inert', '');
     else el.removeAttribute('inert');
   }
+}
+
+function syncAdminChrome() {
+  const admin = isAdminLicense(license) && onboardingState.done;
+  document.body.classList.toggle('is-admin', admin);
+  const nav = document.querySelector('.nav-item[data-nav="access"]');
+  if (nav) nav.hidden = !admin;
+  if (!admin && adminPage) adminPage.closeDialogs();
+}
+
+function updateSubscriptionUi() {
+  const statusEl = $('subscriptionStatus');
+  const hintEl = $('subscriptionHint');
+  if (!statusEl) return;
+  if (!license) {
+    statusEl.textContent = legacyMode ? 'Доступ по коду' : 'Нет данных о подписке';
+    if (hintEl) hintEl.textContent = '';
+    return;
+  }
+  const nowMs = effectiveNow(license);
+  statusEl.textContent = licenseStatusText(license, nowMs);
+  if (hintEl) hintEl.textContent = licenseHintText(license, nowMs);
+}
+
+/* --------------------------- Подписка и банер --------------------------- */
+
+const PAYWALL_DEFAULT_NOTE = 'После оплаты доступ откроется автоматически. Если уже оплатили — нажмите «Проверить доступ».';
+
+function setPaywallNote(text) {
+  const el = $('paywallNote');
+  if (el) el.textContent = text;
+}
+
+function renderPaywallPlans() {
+  const wrap = $('paywallPlans');
+  if (!wrap) return;
+  wrap.textContent = '';
+  for (const plan of PLANS) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'paywall-plan';
+    btn.dataset.plan = plan.id;
+    btn.setAttribute('role', 'radio');
+    btn.setAttribute('aria-checked', String(plan.id === paywallPlan));
+    btn.classList.toggle('is-selected', plan.id === paywallPlan);
+
+    const top = document.createElement('span');
+    top.className = 'paywall-plan-top';
+    const name = document.createElement('span');
+    name.className = 'paywall-plan-name';
+    name.textContent = plan.label;
+    top.append(name);
+    if (plan.badge) {
+      const badge = document.createElement('span');
+      badge.className = 'paywall-badge';
+      badge.textContent = plan.badge;
+      top.append(badge);
+    }
+
+    const price = document.createElement('span');
+    price.className = 'paywall-plan-price';
+    price.textContent = formatRub(plan.price);
+    const per = document.createElement('span');
+    per.className = 'paywall-plan-per';
+    per.textContent = `${formatRub(plan.perMonth)}/мес${plan.saving ? ` · −${plan.saving}%` : ''}`;
+    btn.append(top, price, per);
+    btn.addEventListener('click', () => {
+      paywallPlan = plan.id;
+      renderPaywallPlans();
+    });
+    wrap.append(btn);
+  }
+}
+
+function stopPaywallTimer() {
+  if (paywallTimer) {
+    clearInterval(paywallTimer);
+    paywallTimer = null;
+  }
+}
+
+function startPaywallTimer() {
+  stopPaywallTimer();
+  paywallTimer = setInterval(() => {
+    if (!paywallActive || document.hidden || paywallBusy) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    checkPaywallNow({ auto: true });
+  }, 30000);
+}
+
+function showPaywall() {
+  if (paywallActive) return;
+  paywallActive = true;
+  closeEdit();
+  if (settingsDialog.open) closeSettings();
+  if (eventDialog && eventDialog.open) closeEventDialog();
+  if (adminPage) adminPage.closeDialogs();
+  if (onboardingOverlay && onboardingActive) onboardingOverlay.addHold('paywall');
+
+  const sub = $('paywallSub');
+  if (sub) {
+    const endedPaid = Boolean(license && license.plan && license.plan !== 'free' && license.subEnd);
+    sub.textContent = endedPaid
+      ? 'Срок подписки истёк. Выберите тариф — доступ откроется после оплаты.'
+      : 'Пробный период завершён. Выберите тариф — доступ откроется после оплаты.';
+  }
+  paywallPlan = paywallPlan || '12m';
+  renderPaywallPlans();
+  setPaywallNote(PAYWALL_DEFAULT_NOTE);
+  const el = $('paywall');
+  if (el) el.hidden = false;
+  document.body.classList.add('paywall-open');
+  setAppInert();
+  startPaywallTimer();
+}
+
+function hidePaywall() {
+  if (!paywallActive) return;
+  paywallActive = false;
+  stopPaywallTimer();
+  const el = $('paywall');
+  if (el) el.hidden = true;
+  document.body.classList.remove('paywall-open');
+  if (onboardingOverlay && onboardingActive) onboardingOverlay.removeHold('paywall');
+  setAppInert();
+  if (!locked) {
+    maybeActivateOnboarding();
+    if (appReady) startSync();
+  }
+}
+
+function openTelegramContact() {
+  const url = telegramUrl(paywallPlan, { code: deviceCode || '' });
+  try {
+    const a = document.createElement('a');
+    a.href = url;
+    a.target = '_blank';
+    a.rel = 'noopener';
+    document.body.append(a);
+    a.click();
+    a.remove();
+  } catch {
+    window.location.href = url;
+  }
+  const plan = PLANS.find((p) => p.id === paywallPlan);
+  setPaywallNote(`Открыли Telegram${plan ? ` — тариф «${plan.label}»` : ''}. После оплаты нажмите «Проверить доступ».`);
+}
+
+async function fetchFreshLicense() {
+  if (!syncEnabled() || !deviceCode) return { ok: false, error: 'disabled' };
+  if (licenseCheckPromise) return licenseCheckPromise;
+  licenseCheckPromise = (async () => {
+    const res = await fetchLicense(deviceCode);
+    if (res && res.ok) {
+      const parsed = parseLicenseResponse(res);
+      if (parsed) {
+        const cached = normalizeLicense({ ...parsed, cachedAt: Date.now() });
+        if (cached) return { ok: true, license: cached };
+      }
+      return { ok: false, error: 'bad_response' };
+    }
+    if (res && res.action === 'access' && res.ok === false) {
+      return { ok: false, error: res.error || 'forbidden', authoritative: true };
+    }
+    if (res && (res.error === 'unsupported' || res.error === 'disabled')) {
+      return { ok: false, error: res.error };
+    }
+    return { ok: false, error: 'request_failed' };
+  })().finally(() => {
+    licenseCheckPromise = null;
+  });
+  return licenseCheckPromise;
+}
+
+function storeLicense(next) {
+  const normalized = normalizeLicense(next);
+  if (!normalized) return null;
+  license = normalized;
+  saveLicense(license);
+  if (license.name) updateSplashGreeting(license.name);
+  syncAdminChrome();
+  updateSubscriptionUi();
+  return license;
+}
+
+function clearLicense() {
+  license = null;
+  saveLicense(null);
+  syncAdminChrome();
+  updateSubscriptionUi();
+}
+
+/** Применяет состояние лицензии: активен — работает, истёк — банер, закрыт — замок. */
+function applyLicenseState() {
+  if (!license) {
+    syncAdminChrome();
+    updateSubscriptionUi();
+    return 'unknown';
+  }
+  const nowMs = effectiveNow(license);
+  const state = licenseState(license, nowMs);
+  syncAdminChrome();
+  updateSubscriptionUi();
+  if (state === 'blocked') {
+    hidePaywall();
+    showLock('Доступ по этому коду закрыт. Введите новый код.');
+    return state;
+  }
+  if (state === 'expired') {
+    showPaywall();
+    return state;
+  }
+  hidePaywall();
+  return state;
+}
+
+async function refreshLicenseAndApply() {
+  const res = await fetchFreshLicense();
+  if (res.ok && res.license) {
+    legacyMode = false;
+    storeLicense(res.license);
+    const state = applyLicenseState();
+    return { ...res, state };
+  }
+  if (res.error === 'forbidden') {
+    clearLicense();
+    hidePaywall();
+    showLock('Код больше не действует. Введите новый код.');
+    return { ok: false, error: 'forbidden', state: 'blocked' };
+  }
+  if (res.error === 'unsupported' || res.error === 'disabled') {
+    legacyMode = true;
+    if (license) {
+      const state = applyLicenseState();
+      return { ok: false, error: res.error, state, cached: true };
+    }
+    syncAdminChrome();
+    updateSubscriptionUi();
+    return { ok: false, error: res.error, state: 'legacy' };
+  }
+  if (license) {
+    const state = applyLicenseState();
+    return { ok: false, error: res.error || 'request_failed', state, cached: true };
+  }
+  syncAdminChrome();
+  updateSubscriptionUi();
+  return { ok: false, error: 'network', state: 'no-license' };
+}
+
+async function checkPaywallNow({ auto = false } = {}) {
+  if (!paywallActive || paywallBusy) return;
+  if (!syncEnabled()) {
+    if (!auto) setPaywallNote('Сервер недоступен. Проверьте интернет и попробуйте ещё раз.');
+    return;
+  }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    if (!auto) setPaywallNote('Нет соединения. Проверим доступ, когда появится интернет.');
+    return;
+  }
+  paywallBusy = true;
+  const btn = $('paywallCheck');
+  if (btn) {
+    btn.disabled = true;
+    if (!auto) btn.textContent = 'Проверяем…';
+  }
+  try {
+    const res = await refreshLicenseAndApply();
+    if (!paywallActive) return;
+    if (res && res.ok) {
+      if (res.state === 'expired') {
+        setPaywallNote('Оплата пока не поступила. Если вы уже оплатили, напишите в Telegram — доступ откроется после подтверждения.');
+      }
+      return;
+    }
+    if (res && res.error === 'forbidden') return;
+    if (!auto) setPaywallNote('Не удалось проверить доступ. Проверьте интернет и попробуйте ещё раз.');
+  } finally {
+    paywallBusy = false;
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = 'Проверить доступ';
+    }
+  }
+}
+
+async function refreshLicenseInBackground() {
+  if (!syncEnabled() || !deviceCode || locked || licenseCheckPromise) return;
+  const res = await refreshLicenseAndApply();
+  if (res && res.state === 'blocked') return;
+  if (paywallActive) return;
+  if (res && (res.ok || res.cached)) {
+    if (syncMeta.pending) scheduleSync(0, false);
+    else runSync(true);
+  }
+}
+
+function resetDeviceAccess() {
+  saveDeviceCodeHash(null);
+  saveDeviceCode(null);
+  deviceHash = null;
+  deviceCode = null;
+  stopSyncTimers();
+  syncMeta = { id: null, pending: false, serverUpdatedAt: null };
+  saveSyncMeta(syncMeta);
+  lastSyncResult = null;
+  clearLicense();
+  legacyMode = false;
+  onboardingPendingActivate = false;
+  if (adminPage) adminPage.reset();
 }
 
 function showLock(message = '') {
@@ -2711,13 +3057,16 @@ function showLock(message = '') {
   stopSyncTimers();
   closeEdit();
   if (settingsDialog.open) closeSettings();
+  if (adminPage) adminPage.closeDialogs();
+  hidePaywall();
   stopSplash();
+  onboardingPendingActivate = false;
   showLockError(message);
   const input = $('lockCode');
   input.value = '';
   $('lock').hidden = false;
   document.body.classList.add('is-locked');
-  setAppInert(true);
+  setAppInert();
   setTimeout(() => {
     if (locked) input.focus();
   }, 60);
@@ -2727,7 +3076,7 @@ function hideLock() {
   locked = false;
   $('lock').hidden = true;
   document.body.classList.remove('is-locked');
-  setAppInert(false);
+  setAppInert();
 }
 
 function enterApp({ firstLogin = false } = {}) {
@@ -2738,7 +3087,7 @@ function enterApp({ firstLogin = false } = {}) {
     history.replaceState(null, '', `#${target}`);
     route();
   }
-  runSplash({ name: findAccessName(deviceHash, accessCodes) });
+  runSplash({ name: currentGreetingName() });
   startSync();
 }
 
@@ -2766,46 +3115,90 @@ $('lockForm').addEventListener('submit', async (event) => {
   if (!locked || checkingCode) return;
   const input = $('lockCode');
   const value = input.value;
-  checkingCode = true;
-  let ok = false;
-  try {
-    ok = await ensureAccessList();
-  } finally {
-    checkingCode = false;
-  }
-  if (!locked) return;
-  if (!ok) {
-    showLockError('Нет связи для проверки кода. Проверьте интернет и попробуйте снова.');
+  const normalized = normalizeCode(value);
+  if (!normalized) {
+    showLockError('Введите код');
     shakeLock();
     return;
   }
-  const res = verifyAccessCode(value, accessCodes);
-  if (res.status === 'ok') {
-    deviceHash = res.hash;
-    deviceCode = normalizeCode(value);
-    saveDeviceCodeHash(deviceHash);
-    saveDeviceCode(deviceCode);
-    syncMeta = {
-      id: res.id,
-      pending: payments.length > 0 || trainings.length > 0,
-      serverUpdatedAt: syncMeta.id === res.id ? syncMeta.serverUpdatedAt : null,
-    };
-    saveSyncMeta(syncMeta);
-    input.value = '';
-    showLockError('');
-    enterApp({ firstLogin: true });
-    return;
+  checkingCode = true;
+  try {
+    if (syncEnabled()) {
+      const res = await fetchLicense(normalized);
+      if (res && res.action === 'access') {
+        if (res.ok) {
+          const parsed = parseLicenseResponse(res);
+          if (parsed && parsed.status === 'open' && licenseState(parsed, effectiveNow(parsed)) !== 'blocked') {
+            deviceHash = hashCode(normalized);
+            deviceCode = normalized;
+            saveDeviceCodeHash(deviceHash);
+            saveDeviceCode(deviceCode);
+            legacyMode = false;
+            storeLicense({ ...parsed, cachedAt: Date.now() });
+            syncMeta = {
+              id: license.id,
+              pending: payments.length > 0 || trainings.length > 0,
+              serverUpdatedAt: syncMeta.id === license.id ? syncMeta.serverUpdatedAt : null,
+            };
+            saveSyncMeta(syncMeta);
+            input.value = '';
+            showLockError('');
+            applyLicenseState();
+            enterApp({ firstLogin: true });
+            return;
+          }
+          showLockError('Доступ по этому коду закрыт');
+          shakeLock();
+          return;
+        }
+        if (res.error === 'forbidden') {
+          showLockError('Неверный код');
+          shakeLock();
+          return;
+        }
+        showLockError('Не удалось проверить код. Попробуйте ещё раз.');
+        shakeLock();
+        return;
+      }
+      // Сервер старой версии или сеть — проверяем по локальному списку кодов, как раньше.
+    }
+    const ok = await ensureAccessList();
+    if (!locked) return;
+    if (!ok) {
+      showLockError('Нет связи для проверки кода. Проверьте интернет и попробуйте снова.');
+      shakeLock();
+      return;
+    }
+    const res = verifyAccessCode(value, accessCodes);
+    if (res.status === 'ok') {
+      deviceHash = res.hash;
+      deviceCode = normalizeCode(value);
+      saveDeviceCodeHash(deviceHash);
+      saveDeviceCode(deviceCode);
+      legacyMode = true;
+      syncMeta = {
+        id: res.id,
+        pending: payments.length > 0 || trainings.length > 0,
+        serverUpdatedAt: syncMeta.id === res.id ? syncMeta.serverUpdatedAt : null,
+      };
+      saveSyncMeta(syncMeta);
+      input.value = '';
+      showLockError('');
+      enterApp({ firstLogin: true });
+      return;
+    }
+    if (res.status === 'empty') showLockError('Введите код');
+    else if (res.status === 'blocked') showLockError('Доступ по этому коду закрыт');
+    else showLockError('Неверный код');
+    shakeLock();
+  } finally {
+    checkingCode = false;
   }
-  if (res.status === 'empty') showLockError('Введите код');
-  else if (res.status === 'blocked') showLockError('Доступ по этому коду закрыт');
-  else showLockError('Неверный код');
-  shakeLock();
 });
 
 /**
- * Проверяет доступ устройства (сохранённый хэш кода) по списку access.json.
- * Устройство без кода — сразу экран входа. Устройство с кодом — сплэш и проверка:
- * код open → приложение; block/нет в списке → экран входа с сообщением.
+ * Проверяет доступ устройства: сначала сервер (лицензия, тест, подписка),
+ * затем при недоступности/старой версии сервера — локальный список access.json.
  */
 async function checkStoredAccess() {
   if (!deviceHash) {
@@ -2820,12 +3213,34 @@ async function checkStoredAccess() {
     ensureAccessList();
     return;
   }
-  // Имя для приветствия: сразу из кэша access.json, затем обновится после загрузки списка.
+  // Имя для приветствия: сразу из кэша лицензии/access.json, затем обновится.
   if (!accessCodes.length) {
     const cached = parseAccessList(loadAccessCache());
     if (cached) accessCodes = cached.codes;
   }
-  runSplash({ name: findAccessName(deviceHash, accessCodes) });
+  runSplash({ name: currentGreetingName() });
+
+  if (syncEnabled()) {
+    const res = await refreshLicenseAndApply();
+    if (res && res.state === 'blocked') return;
+    if (res && (res.ok || res.cached)) {
+      if (license && license.id) prepareSyncIdentity(license.id);
+      if (license && license.name) updateSplashGreeting(license.name);
+      hideLock();
+      const target = launchPage(onboardingState, { lastPage: loadLastPage() });
+      if (pageFromHash() !== target || location.hash !== `#${target}`) {
+        history.replaceState(null, '', `#${target}`);
+      }
+      route();
+      startSync();
+      return;
+    }
+    if (res && res.error === 'forbidden') return;
+    legacyMode = true;
+    syncAdminChrome();
+    updateSubscriptionUi();
+  }
+
   const ok = await ensureAccessList();
   if (!ok) {
     showLock('Не удалось проверить доступ. Подключитесь к интернету и откройте приложение снова.');
@@ -2856,6 +3271,9 @@ async function checkStoredAccess() {
 
 function currentSyncIdentity() {
   if (!deviceHash || !deviceCode) return null;
+  if (license && Number.isInteger(license.id) && license.id > 0) {
+    return { id: license.id, code: deviceCode };
+  }
   const entry = accessCodes.find((c) => c.hash === deviceHash);
   if (!entry) return null;
   return { id: entry.id, code: deviceCode };
@@ -2897,7 +3315,7 @@ function stopSyncTimers() {
 }
 
 function scheduleSync(delay = 600, pullFirst = false) {
-  if (!syncEnabled() || locked || !currentSyncIdentity()) return;
+  if (!syncEnabled() || locked || paywallActive || !currentSyncIdentity()) return;
   if (syncTimer) clearTimeout(syncTimer);
   syncTimerPull = pullFirst;
   syncTimer = setTimeout(() => {
@@ -2910,17 +3328,17 @@ function scheduleSync(delay = 600, pullFirst = false) {
 
 function scheduleSyncRetry() {
   if (syncRetryTimer) clearTimeout(syncRetryTimer);
-  if (!syncEnabled() || locked) return;
+  if (!syncEnabled() || locked || paywallActive) return;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
   syncRetryTimer = setTimeout(() => {
     syncRetryTimer = null;
-    if (!syncEnabled() || locked || !currentSyncIdentity()) return;
+    if (!syncEnabled() || locked || paywallActive || !currentSyncIdentity()) return;
     if (syncMeta.pending) scheduleSync(0, false);
   }, 20000);
 }
 
 function startSync() {
-  if (!syncEnabled() || locked || !currentSyncIdentity()) return;
+  if (!syncEnabled() || locked || paywallActive || !currentSyncIdentity()) return;
   if (syncMeta.pending) scheduleSync(0, false);
   else runSync(true);
 }
@@ -3019,7 +3437,7 @@ async function doSync(ident, pullFirst) {
 }
 
 function runSync(pullFirst = false) {
-  if (!syncEnabled() || locked || !currentSyncIdentity()) return Promise.resolve(false);
+  if (!syncEnabled() || locked || paywallActive || !currentSyncIdentity()) return Promise.resolve(false);
   if (syncInFlight) {
     syncAgain = true;
     if (pullFirst) syncAgainPull = true;
@@ -3130,8 +3548,16 @@ function finishSplash(splash, runId) {
     const button = $('splashEnter');
     if (button) button.disabled = true;
     splashTimers = [];
-    activateOnboardingAfterSplash();
+    onboardingPendingActivate = true;
+    maybeActivateOnboarding();
   }, SPLASH_FADE_MS));
+}
+
+/** Запуск обучения после сплэша — только когда не показан банер оплаты. */
+function maybeActivateOnboarding() {
+  if (!onboardingPendingActivate || paywallActive || locked) return;
+  onboardingPendingActivate = false;
+  activateOnboardingAfterSplash();
 }
 
 /**
@@ -3432,6 +3858,10 @@ window.addEventListener('hashchange', route);
 window.addEventListener('online', () => {
   updateSyncPanel();
   if (!appReady || locked) return;
+  if (syncEnabled() && deviceCode) {
+    refreshLicenseInBackground();
+    return;
+  }
   if (syncMeta.pending) scheduleSync(0, false);
   else runSync(true);
 });
@@ -3443,13 +3873,37 @@ window.addEventListener('offline', () => {
 document.addEventListener('visibilitychange', () => {
   if (document.hidden || !appReady || locked) return;
   updateSyncPanel();
+  updateSubscriptionUi();
+  if (paywallActive) {
+    checkPaywallNow({ auto: true });
+    return;
+  }
+  if (syncEnabled() && deviceCode) {
+    refreshLicenseInBackground();
+    return;
+  }
   if (syncMeta.pending) scheduleSync(0, false);
+});
+
+// Банер подписки: выбор тарифа, переход в Telegram, проверка доступа, смена кода.
+$('paywallCta').addEventListener('click', openTelegramContact);
+$('paywallCheck').addEventListener('click', () => checkPaywallNow({ auto: false }));
+$('paywallSwitchCode').addEventListener('click', () => {
+  const ok = confirm('Ввести другой код? Текущий код будет отвязан от этого устройства.');
+  if (!ok) return;
+  resetDeviceAccess();
+  showLock('Введите код доступа, чтобы войти на этом устройстве.');
 });
 
 /* ------------------------------- Старт ------------------------------- */
 
 function init() {
   setSoundEnabled(soundEnabled);
+  adminPage = createAdminPage({
+    getCode: () => deviceCode,
+    getNow: () => Date.now(),
+    toast: (message, isError) => toast(message, isError),
+  });
   onboardingOverlay = createOnboardingOverlay({
     body: document.body,
     onCardShow: () => {
@@ -3458,6 +3912,9 @@ function init() {
     },
   });
   syncOnboardingChrome();
+  if (!syncEnabled()) legacyMode = true;
+  syncAdminChrome();
+  updateSubscriptionUi();
   applyTheme(theme, false);
   applyFontSize(fontSize, false);
   updateSoundToggle();

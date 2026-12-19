@@ -23,6 +23,7 @@ export const FONT_SIZE_KEY = 'money.font.v1';
 export const SOUND_KEY = 'money.sound.v1';
 export const ONBOARDING_KEY = 'money.onboarding.v1';
 export const LAST_PAGE_KEY = 'money.lastPage.v1';
+export const LICENSE_KEY = 'money.license.v1';
 
 /** Основные страницы приложения (без инструкции) — их можно запоминать как последнюю. */
 export const MAIN_PAGES = ['trainings', 'payments', 'schedule', 'contracts'];
@@ -429,6 +430,28 @@ export function loadAccessCache() {
 export function saveAccessCache(data) {
   try {
     localStorage.setItem(ACCESS_CACHE_KEY, JSON.stringify({ codes: data.codes }));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Кэш лицензии (доступ, тест, подписка) с сервера — для офлайн-работы. */
+export function loadLicense() {
+  try {
+    const raw = localStorage.getItem(LICENSE_KEY);
+    if (!raw) return null;
+    const data = JSON.parse(raw);
+    return data && typeof data === 'object' ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveLicense(license) {
+  try {
+    if (license) localStorage.setItem(LICENSE_KEY, JSON.stringify(license));
+    else localStorage.removeItem(LICENSE_KEY);
     return true;
   } catch {
     return false;
