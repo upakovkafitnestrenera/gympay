@@ -2387,11 +2387,12 @@ button.cell:active {
   z-index: 2;
   max-width: calc(100vw - 16px);
   padding: 12px 14px;
-  border: 1px solid rgba(255, 100, 0, 0.48);
+  border: 1px solid rgba(255, 100, 0, 0.52);
   border-radius: 14px;
-  background: var(--surface-solid);
+  background-color: var(--surface-solid);
+  background-image: linear-gradient(var(--accent-soft), var(--accent-soft));
   color: var(--text);
-  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.42);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.42), 0 0 0 1px rgba(255, 100, 0, 0.08);
   font-size: calc(14px * var(--font-scale));
   font-weight: 600;
   line-height: 1.38;

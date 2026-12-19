@@ -529,6 +529,9 @@ export function createOnboardingOverlay({ body = document.body, onCardShow = nul
       top = navTop - cardH - 10;
       const cx = el ? el.getBoundingClientRect().left + el.getBoundingClientRect().width / 2 : vw / 2;
       left = cx - cardW / 2;
+    } else if (placement === 'center') {
+      top = (vh - cardH) / 2;
+      left = vw / 2 - cardW / 2;
     } else if (placement === 'below' || placement === 'below-anchor') {
       const anchor = resolve(config.resolveCardAnchor) || el;
       const ar = anchor ? anchor.getBoundingClientRect() : targetRect;

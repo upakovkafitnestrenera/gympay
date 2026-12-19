@@ -1193,7 +1193,11 @@ function updateInstallUi() {
   const label = $('installDeviceLabel');
   const kind = detectDeviceKind();
   if (title) title.textContent = kind === 'installed' ? 'ПРИЛОЖЕНИЕ УСТАНОВЛЕНО' : 'УСТАНОВИТЬ НА ТЕЛЕФОН';
-  if (label) label.textContent = INSTALL_DEVICE_LABELS[kind] || INSTALL_DEVICE_LABELS.desktop;
+  if (label) {
+    label.textContent = kind === 'installed'
+      ? INSTALL_DEVICE_LABELS.installed
+      : 'Покажем, как установить приложение Gym&Pay на телефон.';
+  }
   if (btn) {
     btn.classList.toggle('is-installed', kind === 'installed');
     btn.setAttribute('aria-label', kind === 'installed' ? 'Приложение уже установлено' : 'Установить на телефон');
@@ -2437,6 +2441,15 @@ function topTrainingCardTarget() {
   return cards[0] || null;
 }
 
+/** Последняя карточка клиента с отмеченными тренировками (или последняя карточка). */
+function lastFilledTrainingCardTarget() {
+  const cards = [...document.querySelectorAll('#trainingsList .train-card')];
+  for (let i = cards.length - 1; i >= 0; i -= 1) {
+    if (cards[i].querySelector('.cell.is-filled')) return cards[i];
+  }
+  return cards[cards.length - 1] || null;
+}
+
 function markDateTarget() {
   if (onboardingPaymentId) {
     const card = document.querySelector(
@@ -2574,7 +2587,8 @@ function buildOnboardingConfig(step) {
         mode: 'free',
         pulse: true,
         resolveTarget: navTarget('contracts'),
-        placement: 'nav',
+        placement: 'below-anchor',
+        resolveCardAnchor: lastFilledTrainingCardTarget,
         card: { text: OB_TEXT.trainFinish },
       };
     case 'train_vedenie':
@@ -2583,7 +2597,7 @@ function buildOnboardingConfig(step) {
         mode: 'free',
         pulse: true,
         resolveTarget: navTarget('contracts'),
-        placement: 'nav',
+        placement: 'center',
         card: { text: OB_TEXT.trainVedenie },
       };
     case 'contracts_period':
@@ -2617,7 +2631,7 @@ function buildOnboardingConfig(step) {
     case 'schedule_tab':
       return {
         key: step,
-        mode: 'free',
+        passThrough: true,
         pulse: true,
         resolveTarget: navTarget('schedule'),
         placement: 'nav',
