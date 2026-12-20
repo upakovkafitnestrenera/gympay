@@ -4,6 +4,7 @@ export const ONBOARDING_VERSION = 1;
 export const CARD_REVEAL_MS = 280;
 export const CARD_LEAVE_MS = 200;
 export const EDIT_AUTOCLOSE_MS = 3000;
+export const TRAIN_FINISH_MS = 5000;
 export const SETTINGS_HINT_MS = 3000;
 export const INSTALL_REVEAL_MS = 2000;
 export const INFO_BASE_MS = 1600;
@@ -21,7 +22,6 @@ const ALL_STEPS = [
   ...PAY_STEPS,
   ...TRAIN_STEPS,
   ...CONTRACT_STEPS,
-  'schedule_tab',
   'schedule_intro',
   'settings_tab',
   'settings_hint',
@@ -81,8 +81,7 @@ export function normalizeOnboardingState(raw) {
   // Незавершённое обучение без активного шага продолжается с ближайшего этапа
   // (например, после обновления старой версии или если шаг не сохранился).
   if (!state.done && state.step === null) {
-    if (state.lessons.contractsDone && !state.lessons.scheduleIntroSeen) state.step = 'schedule_tab';
-    else if (state.lessons.scheduleIntroSeen && !state.lessons.settingsHintSeen) state.step = 'settings_tab';
+    if (state.lessons.scheduleIntroSeen && !state.lessons.settingsHintSeen) state.step = 'settings_tab';
   }
   return normalizeDone(state);
 }
@@ -107,7 +106,6 @@ export function stepPage(step) {
   if (PAY_STEPS.includes(step)) return 'payments';
   if (TRAIN_STEPS.includes(step)) return 'trainings';
   if (CONTRACT_STEPS.includes(step)) return 'contracts';
-  if (step === 'schedule_tab') return 'contracts';
   if (step === 'schedule_intro' || step === 'settings_tab') return 'schedule';
   return null;
 }
@@ -117,7 +115,6 @@ export function isFreeStep(step) {
     step === 'pay_more' ||
     step === 'train_finish' ||
     step === 'train_vedenie' ||
-    step === 'schedule_tab' ||
     step === 'settings_tab'
   );
 }
@@ -217,6 +214,14 @@ export function completeTrainDate(state) {
   return withOnboardingStep(state, 'train_finish');
 }
 
+/** Окно «Отметьте все проведённые тренировки…» закрывается само; пользователь остаётся в ТРЕНИРОВКАХ. */
+export function completeTrainFinish(state) {
+  const next = cloneOnboardingState(state);
+  next.lessons.trainDone = true;
+  next.step = null;
+  return normalizeDone(next);
+}
+
 export function completeContractsPeriod(state) {
   return withOnboardingStep(state, 'contracts_view');
 }
@@ -224,7 +229,8 @@ export function completeContractsPeriod(state) {
 export function completeContractsView(state) {
   const next = cloneOnboardingState(state);
   next.lessons.contractsDone = true;
-  next.step = next.lessons.scheduleIntroSeen ? (next.lessons.settingsHintSeen ? null : 'settings_tab') : 'schedule_tab';
+  // После КОНТРАКТОВ пользователь остаётся там; РАСПИСАНИЕ просто становится активным.
+  next.step = next.lessons.scheduleIntroSeen && !next.lessons.settingsHintSeen ? 'settings_tab' : null;
   return normalizeDone(next);
 }
 
@@ -270,8 +276,7 @@ export function enterOnboardingPage(state, page, { hasTrainingPayments = false }
     }
   } else if (page === 'contracts') {
     const afterContracts = () => {
-      if (!next.lessons.scheduleIntroSeen) return 'schedule_tab';
-      if (!next.lessons.settingsHintSeen) return 'settings_tab';
+      if (next.lessons.scheduleIntroSeen && !next.lessons.settingsHintSeen) return 'settings_tab';
       return null;
     };
     if (next.step === 'train_finish') {
@@ -280,13 +285,16 @@ export function enterOnboardingPage(state, page, { hasTrainingPayments = false }
     } else if (next.step === 'train_vedenie') {
       next.lessons.trainVedenieSeen = true;
       next.step = next.lessons.contractsDone ? afterContracts() : 'contracts_period';
+    } else if (
+      !next.lessons.contractsDone &&
+      next.step === null &&
+      (next.lessons.trainDone || next.lessons.trainVedenieSeen)
+    ) {
+      // Окно тренировок уже закрылось само — обучение контрактам начинается при входе в КОНТРАКТЫ.
+      next.step = 'contracts_period';
     }
   } else if (page === 'schedule') {
-    if (
-      next.lessons.contractsDone &&
-      !next.lessons.scheduleIntroSeen &&
-      (next.step === null || next.step === 'schedule_tab')
-    ) {
+    if (next.lessons.contractsDone && !next.lessons.scheduleIntroSeen && next.step === null) {
       next.step = 'schedule_intro';
     }
   }

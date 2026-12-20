@@ -120,6 +120,7 @@ import {
   completePayEdit,
   completeTrainMark,
   completeTrainDate,
+  completeTrainFinish,
   completeContractsView,
   completeScheduleIntro,
   completeSettingsHint,
@@ -134,6 +135,7 @@ import {
   stepPage,
   infoDurationMs,
   EDIT_AUTOCLOSE_MS,
+  TRAIN_FINISH_MS,
   SETTINGS_HINT_MS,
   INSTALL_REVEAL_MS,
   createOnboardingOverlay,
@@ -196,8 +198,6 @@ let soundEnabled = loadSoundEnabled();
 let currentPage = 'trainings';
 let instructionsOrigin = null;
 let deferredInstallPrompt = null;
-let lastSyncResult = null;
-let syncUiBusy = false;
 let settingsHistoryPushed = false;
 let pendingSettingsNav = null;
 let onboardingState = normalizeOnboardingState(loadOnboarding());
@@ -236,6 +236,8 @@ let syncRetryTimer = null;
 let syncInFlight = null;
 let syncAgain = false;
 let syncAgainPull = false;
+const SYNC_PERIOD_MS = 60000;
+let syncPeriodTimer = null;
 
 const contractsPeriod = { from: null, to: null, custom: false };
 const expandedContracts = new Set();
@@ -1110,59 +1112,6 @@ function updateSoundToggle() {
   btn.setAttribute('aria-label', soundEnabled ? 'Выключить звуки' : 'Включить звуки');
 }
 
-function formatSyncTime(value) {
-  if (!value) return '';
-  let d;
-  if (typeof value === 'number') d = new Date(value);
-  else if (/^\d+$/.test(String(value))) d = new Date(Number(value));
-  else d = new Date(value);
-  if (Number.isNaN(d.getTime())) return '';
-  const pad = (n) => String(n).padStart(2, '0');
-  return `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${String(d.getFullYear()).slice(-2)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-
-function updateSyncPanel() {
-  const statusEl = $('syncStatus');
-  const hintEl = $('syncHint');
-  const btn = $('syncNowBtn');
-  if (!statusEl) return;
-  const enabled = syncEnabled();
-  if (!enabled) {
-    statusEl.dataset.state = 'off';
-    statusEl.textContent = 'Синхронизация выключена';
-    if (hintEl) hintEl.textContent = 'Данные хранятся только на этом устройстве.';
-    if (btn) btn.disabled = true;
-    return;
-  }
-  const online = typeof navigator === 'undefined' || navigator.onLine !== false;
-  if (btn) btn.disabled = syncUiBusy || !online || locked;
-  if (syncUiBusy) {
-    delete statusEl.dataset.state;
-    statusEl.textContent = 'Синхронизация…';
-  } else if (!online) {
-    statusEl.dataset.state = 'error';
-    statusEl.textContent = 'Нет интернета';
-  } else if (syncMeta.pending) {
-    statusEl.dataset.state = 'error';
-    statusEl.textContent = 'Есть неотправленные изменения';
-  } else if (lastSyncResult === 'error') {
-    statusEl.dataset.state = 'error';
-    statusEl.textContent = 'Не удалось синхронизировать';
-  } else if (lastSyncResult === 'ok' || syncMeta.serverUpdatedAt) {
-    statusEl.dataset.state = 'ok';
-    statusEl.textContent = syncMeta.serverUpdatedAt ? 'Сохранено в облачном хранилище' : 'Синхронизировано';
-  } else {
-    delete statusEl.dataset.state;
-    statusEl.textContent = 'Готово к синхронизации';
-  }
-  if (hintEl) {
-    const time = formatSyncTime(syncMeta.serverUpdatedAt);
-    hintEl.textContent = time
-      ? `Последнее сохранение: ${time}. Изменения отправляются автоматически, когда есть интернет.`
-      : 'Изменения отправляются автоматически, когда есть интернет.';
-  }
-}
-
 function detectDeviceKind() {
   const standalone = MODE_STANDALONE
     || (typeof navigator !== 'undefined' && navigator.standalone === true);
@@ -1285,7 +1234,6 @@ function refreshSettingsUi() {
   updateSoundToggle();
   initScheduleControls();
   syncScheduleControls();
-  updateSyncPanel();
   updateSubscriptionUi();
   updateInstallUi();
 }
@@ -1393,34 +1341,6 @@ $('soundToggle').addEventListener('click', () => {
     unlockSounds();
     playTap();
   }
-});
-
-$('syncNowBtn').addEventListener('click', async () => {
-  if (!syncEnabled() || syncUiBusy) return;
-  if (!currentSyncIdentity()) {
-    toast('Нет доступа для синхронизации', true);
-    updateSyncPanel();
-    return;
-  }
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-    lastSyncResult = 'error';
-    updateSyncPanel();
-    toast('Нет интернета', true);
-    return;
-  }
-  syncUiBusy = true;
-  updateSyncPanel();
-  let ok = false;
-  try {
-    if (syncInFlight) await syncInFlight;
-    ok = await runSync(true);
-  } finally {
-    syncUiBusy = false;
-    lastSyncResult = ok ? 'ok' : 'error';
-    updateSyncPanel();
-  }
-  if (ok) toast('Синхронизировано');
-  else toast('Не удалось синхронизировать', true);
 });
 
 $('logoutBtn').addEventListener('click', () => {
@@ -2346,12 +2266,11 @@ const OB_TEXT = {
   trainFinish: 'Отметьте все проведённые тренировки и перейдите в КОНТРАКТЫ.',
   contractsPeriod: 'Выберите диапазон дат.',
   contractsView: 'Просмотрите данные за выбранный период.',
-  scheduleTab: 'Перейдите в РАСПИСАНИЕ.',
   scheduleIntro:
     'Здесь ваше личное расписание: нажмите на свободный слот, чтобы добавить событие. Листайте свайпом, переключайте день, неделю и месяц, а часы сетки настройте в шестерёнке.',
   settingsTab: 'Откройте НАСТРОЙКИ.',
   settingsHint:
-    'Здесь оформление и размер текста, часы календаря, звуки, резервная копия, синхронизация, инструкция, установка на телефон и выход на этом устройстве.',
+    'Здесь оформление и размер текста, часы календаря, звуки, резервная копия, инструкция, установка на телефон и выход на этом устройстве.',
 };
 
 const PAY_FIELD_STEPS = ['pay_name', 'pay_amount', 'pay_format', 'pay_date', 'pay_confirm'];
@@ -2592,6 +2511,12 @@ function buildOnboardingConfig(step) {
         placement: 'below-anchor',
         resolveCardAnchor: lastFilledTrainingCardTarget,
         card: { text: OB_TEXT.trainFinish },
+        timerMs: TRAIN_FINISH_MS,
+        onTimeout: () => {
+          if (onboardingState.step !== 'train_finish') return;
+          applyOnboardingState(completeTrainFinish(onboardingState));
+          updateOnboardingOverlay();
+        },
       };
     case 'train_vedenie':
       return {
@@ -2629,15 +2554,6 @@ function buildOnboardingConfig(step) {
           updateOnboardingOverlay();
           scheduleOnboardingRefresh();
         },
-      };
-    case 'schedule_tab':
-      return {
-        key: step,
-        passThrough: true,
-        pulse: true,
-        resolveTarget: navTarget('schedule'),
-        placement: 'nav',
-        card: { text: OB_TEXT.scheduleTab },
       };
     case 'schedule_intro':
       return {
@@ -3391,13 +3307,7 @@ async function checkPaywallNow({ auto = false } = {}) {
 
 async function refreshLicenseInBackground() {
   if (!syncEnabled() || !deviceCode || locked || licenseCheckPromise) return;
-  const res = await refreshLicenseAndApply();
-  if (res && res.state === 'blocked') return;
-  if (paywallActive) return;
-  if (res && (res.ok || res.cached)) {
-    if (syncMeta.pending) scheduleSync(0, false);
-    else runSync(true);
-  }
+  await refreshLicenseAndApply();
 }
 
 function resetDeviceAccess() {
@@ -3408,7 +3318,6 @@ function resetDeviceAccess() {
   stopSyncTimers();
   syncMeta = { id: null, pending: false, serverUpdatedAt: null };
   saveSyncMeta(syncMeta);
-  lastSyncResult = null;
   clearLicense();
   legacyMode = false;
   onboardingPendingActivate = false;
@@ -3660,7 +3569,6 @@ function markLocalChanged() {
   }
   syncMeta.pending = true;
   saveSyncMeta(syncMeta);
-  updateSyncPanel();
   scheduleSync(600, false);
 }
 
@@ -3672,6 +3580,10 @@ function stopSyncTimers() {
   if (syncRetryTimer) {
     clearTimeout(syncRetryTimer);
     syncRetryTimer = null;
+  }
+  if (syncPeriodTimer) {
+    clearInterval(syncPeriodTimer);
+    syncPeriodTimer = null;
   }
   syncTimerPull = false;
   syncAgain = false;
@@ -3701,10 +3613,23 @@ function scheduleSyncRetry() {
   }, 20000);
 }
 
+function startSyncPeriod() {
+  if (syncPeriodTimer || !syncEnabled()) return;
+  syncPeriodTimer = setInterval(() => {
+    if (document.hidden || !appReady || locked || paywallActive || !syncEnabled()) return;
+    if (!currentSyncIdentity()) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    if (syncInFlight) return;
+    if (syncMeta.pending) scheduleSync(0, false);
+    else runSync(true);
+  }, SYNC_PERIOD_MS);
+}
+
 function startSync() {
   if (!syncEnabled() || locked || paywallActive || !currentSyncIdentity()) return;
   if (syncMeta.pending) scheduleSync(0, false);
   else runSync(true);
+  startSyncPeriod();
 }
 
 function applySyncState(split) {
@@ -3809,16 +3734,8 @@ function runSync(pullFirst = false) {
   }
   const ident = currentSyncIdentity();
   syncInFlight = doSync(ident, pullFirst)
-    .then((ok) => {
-      lastSyncResult = ok ? 'ok' : 'error';
-      updateSyncPanel();
-      return ok;
-    })
-    .catch(() => {
-      lastSyncResult = 'error';
-      updateSyncPanel();
-      return false;
-    })
+    .then((ok) => ok)
+    .catch(() => false)
     .finally(() => {
       syncInFlight = null;
       if (syncAgain) {
@@ -4219,34 +4136,30 @@ document.addEventListener(
 
 window.addEventListener('hashchange', route);
 
-window.addEventListener('online', () => {
-  updateSyncPanel();
+window.addEventListener('online', async () => {
   if (!appReady || locked) return;
-  if (syncEnabled() && deviceCode) {
-    refreshLicenseInBackground();
-    return;
-  }
+  if (syncEnabled() && deviceCode) await refreshLicenseInBackground();
+  if (locked || paywallActive) return;
+  if (syncEnabled()) startSyncPeriod();
   if (syncMeta.pending) scheduleSync(0, false);
   else runSync(true);
 });
 
 window.addEventListener('offline', () => {
-  updateSyncPanel();
+  /* синхронизация возобновится при появлении сети */
 });
 
-document.addEventListener('visibilitychange', () => {
+document.addEventListener('visibilitychange', async () => {
   if (document.hidden || !appReady || locked) return;
-  updateSyncPanel();
   updateSubscriptionUi();
   if (paywallActive) {
     checkPaywallNow({ auto: true });
     return;
   }
-  if (syncEnabled() && deviceCode) {
-    refreshLicenseInBackground();
-    return;
-  }
+  if (syncEnabled() && deviceCode) await refreshLicenseInBackground();
+  if (locked || paywallActive) return;
   if (syncMeta.pending) scheduleSync(0, false);
+  else runSync(true);
 });
 
 // Банер подписки: кнопки «Выбрать тариф» на карточках и «Проверить доступ».
@@ -4275,7 +4188,6 @@ function init() {
   applyTheme(theme, false);
   applyFontSize(fontSize, false);
   updateSoundToggle();
-  updateSyncPanel();
   updateInstallUi();
   initDateFields();
   fillFormatSelect($('addFormat'), true);
