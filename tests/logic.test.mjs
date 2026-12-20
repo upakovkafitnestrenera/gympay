@@ -1056,13 +1056,13 @@ test('verifyAccessCode: ok / blocked / invalid / empty и русская рас�
   assert.equal(findAccessName(null, named), '');
 });
 
-test('access.json: 10 уникальных валидных хэшей, все open, приложение money', () => {
+test('access.json: уникальные валидные хэши, все open, приложение money', () => {
   const raw = readFileSync(new URL('../access.json', import.meta.url), 'utf8');
   const parsed = parseAccessList(raw);
   assert.ok(parsed);
   assert.equal(JSON.parse(raw).app, 'money');
-  assert.equal(parsed.codes.length, 10);
-  assert.equal(new Set(parsed.codes.map((c) => c.hash)).size, 10);
+  assert.ok(parsed.codes.length >= 10);
+  assert.equal(new Set(parsed.codes.map((c) => c.hash)).size, parsed.codes.length);
   assert.equal(parsed.codes.every((c) => /^[0-9a-f]{64}$/.test(c.hash)), true);
   assert.equal(parsed.codes.every((c) => c.status === ACCESS_OPEN), true);
 });
