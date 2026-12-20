@@ -18,6 +18,8 @@ import {
   isAdminLicense,
   licenseStatusText,
   licenseHintText,
+  licenseAccountInfo,
+  formatFullDate,
   normalizeAdminRecord,
   parseAdminListResponse,
   parseAdminRecordResponse,
@@ -328,4 +330,87 @@ test('Telegram: сообщение с тарифом, суммой, скидко
   assert.ok(inv.includes('ABCD-EFGH-JKLM'));
   assert.ok(inv.includes('https://gym-pay.tech/'));
   assert.ok(inv.includes('3 дня'));
+});
+
+test('карточка профиля в настройках: имя, статус и срок (свободный доступ, тест, подписка)', () => {
+  const now = localMs(TODAY);
+  assert.equal(formatFullDate('2027-03-01'), '01.03.2027');
+  assert.equal(formatFullDate(''), '');
+
+  // Нет лицензии (режим совместимости)
+  assert.deepEqual(licenseAccountInfo(null, now), {
+    name: '', status: 'доступ по коду', detail: '', tone: 'legacy',
+  });
+
+  // Свободный доступ
+  const free = makeLicense({ name: 'Александр', plan: 'free', now, cachedAt: now });
+  assert.deepEqual(licenseAccountInfo(free, now), {
+    name: 'Александр', status: 'свободный доступ', detail: '', tone: 'free',
+  });
+
+  // Тестовый период 72 часа = 3 дня, дата окончания с 4-значным годом
+  const trial = makeLicense({
+    name: 'Марина',
+    activatedAt: new Date(now - 3600_000).toISOString(),
+    trialEndsAt: now + TRIAL_MS - 3600_000,
+    now,
+    cachedAt: now,
+  });
+  const trialInfo = licenseAccountInfo(trial, now);
+  assert.equal(trialInfo.name, 'Марина');
+  assert.equal(trialInfo.status, 'тестовый период на 3 дня');
+  assert.equal(trialInfo.detail, `до ${formatFullDate(addDaysStr(TODAY, 3))}`);
+  assert.equal(trialInfo.tone, 'trial');
+
+  // Активная подписка: название тарифа и дата окончания
+  const paid = makeLicense({
+    name: 'Василий',
+    plan: '3m',
+    subStart: '2026-12-01',
+    subEnd: '2027-03-01',
+    now,
+    cachedAt: now,
+  });
+  assert.deepEqual(licenseAccountInfo(paid, now), {
+    name: 'Василий',
+    status: 'подписка 3 месяца',
+    detail: 'до 01.03.2027',
+    tone: 'active',
+  });
+
+  // Истёкшая подписка
+  const expiredPaid = makeLicense({
+    name: 'Василий',
+    plan: '6m',
+    subStart: '2026-05-01',
+    subEnd: '2026-11-01',
+    now,
+    cachedAt: now,
+  });
+  assert.deepEqual(licenseAccountInfo(expiredPaid, now), {
+    name: 'Василий',
+    status: 'подписка истекла',
+    detail: 'до 01.11.2026',
+    tone: 'expired',
+  });
+
+  // Истёкший тестовый период
+  const expiredTrial = makeLicense({
+    name: 'Марина',
+    activatedAt: new Date(now - 100 * 3600_000).toISOString(),
+    trialEndsAt: now - 10 * 3600_000,
+    now,
+    cachedAt: now,
+  });
+  assert.deepEqual(licenseAccountInfo(expiredTrial, now), {
+    name: 'Марина',
+    status: 'тестовый период завершён',
+    detail: 'до 19.12.2026',
+    tone: 'expired',
+  });
+
+  // Закрытый доступ
+  const blocked = makeLicense({ name: 'Пётр', status: 'block', now, cachedAt: now });
+  assert.equal(licenseAccountInfo(blocked, now).status, 'доступ закрыт');
+  assert.equal(licenseAccountInfo(blocked, now).tone, 'blocked');
 });

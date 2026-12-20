@@ -159,6 +159,7 @@ import {
   isAdminLicense,
   licenseStatusText,
   licenseHintText,
+  licenseAccountInfo,
   formatRub,
   formatNumber,
   telegramUrl,
@@ -2849,7 +2850,31 @@ function syncAdminChrome() {
   if (!admin && adminPage) adminPage.closeDialogs();
 }
 
+function updateAccountUi() {
+  const card = $('settingsAccount');
+  if (!card) return;
+  const info = licenseAccountInfo(license);
+  const name = currentGreetingName() || info.name || APP_NAME;
+  const nameEl = $('settingsAccountName');
+  const statusEl = $('settingsAccountStatus');
+  const detailEl = $('settingsAccountDetail');
+  const avatarEl = $('settingsAccountAvatar');
+  if (nameEl) nameEl.textContent = name;
+  if (avatarEl) avatarEl.textContent = Array.from(name)[0].toUpperCase();
+  if (statusEl) statusEl.textContent = info.status;
+  if (detailEl) {
+    detailEl.textContent = info.detail;
+    detailEl.hidden = !info.detail;
+  }
+  card.dataset.tone = info.tone;
+  card.setAttribute(
+    'aria-label',
+    `Профиль: ${name}, ${info.status}${info.detail ? `, ${info.detail}` : ''}`,
+  );
+}
+
 function updateSubscriptionUi() {
+  updateAccountUi();
   const statusEl = $('subscriptionStatus');
   const hintEl = $('subscriptionHint');
   if (!statusEl) return;

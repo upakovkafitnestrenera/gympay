@@ -1847,6 +1847,84 @@ button.cell:active {
   margin-top: 2px;
 }
 
+/* Карточка профиля в самом верху настроек: имя, статус и срок. */
+.settings-account {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 8px 0 12px;
+  padding: 13px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 16px;
+  background:
+    linear-gradient(135deg, var(--accent-soft) 0%, transparent 62%),
+    var(--surface-2);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.12);
+}
+
+.settings-account-avatar {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #ff7a24, #ff6400);
+  color: #1b0d02;
+  font-size: calc(18px * var(--font-scale));
+  font-weight: 800;
+  line-height: 1;
+  box-shadow: 0 6px 16px rgba(255, 100, 0, 0.3);
+}
+
+.settings-account-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.settings-account-name {
+  overflow-wrap: anywhere;
+  color: var(--text);
+  font-size: calc(16px * var(--font-scale));
+  font-weight: 800;
+  line-height: 1.2;
+}
+
+.settings-account-status {
+  margin-top: 3px;
+  color: var(--text);
+  font-size: calc(13px * var(--font-scale));
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.settings-account-detail {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: calc(11.5px * var(--font-scale));
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+}
+
+.settings-account-detail[hidden] {
+  display: none;
+}
+
+.settings-account[data-tone="free"] .settings-account-status,
+.settings-account[data-tone="active"] .settings-account-status {
+  color: var(--paid);
+}
+
+.settings-account[data-tone="trial"] .settings-account-status {
+  color: var(--accent);
+}
+
+.settings-account[data-tone="expired"] .settings-account-status,
+.settings-account[data-tone="blocked"] .settings-account-status {
+  color: var(--danger);
+}
+
 .settings-font-block {
   padding: 2px 0 2px;
 }

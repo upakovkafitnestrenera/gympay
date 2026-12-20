@@ -203,6 +203,61 @@ export function licenseHintText(license, nowMs = effectiveNow(license)) {
   return 'Пробный период и подписка закончились.';
 }
 
+/** Дата «дд.мм.гггг» (год из 4 цифр) — для карточки профиля в настройках. */
+export function formatFullDate(dateStr) {
+  if (!isValidDateStr(dateStr)) return '';
+  return `${dateStr.slice(8, 10)}.${dateStr.slice(5, 7)}.${dateStr.slice(0, 4)}`;
+}
+
+function trialEndDateText(trialEndsAt) {
+  if (!Number.isFinite(trialEndsAt) || trialEndsAt <= 0) return '';
+  return formatFullDate(todayStr(new Date(trialEndsAt)));
+}
+
+/**
+ * Карточка профиля в самом верху настроек: имя, статус и срок.
+ * tone — для цветового акцента: free | active | trial | expired | blocked | legacy.
+ */
+export function licenseAccountInfo(license, nowMs = effectiveNow(license)) {
+  const name = license && license.name ? license.name : '';
+  if (!license) return { name, status: 'доступ по коду', detail: '', tone: 'legacy' };
+  const state = licenseState(license, nowMs);
+  if (state === 'free') return { name, status: 'свободный доступ', detail: '', tone: 'free' };
+  if (state === 'active') {
+    return {
+      name,
+      status: `подписка ${planName(license.plan)}`,
+      detail: `до ${formatFullDate(license.subEnd)}`,
+      tone: 'active',
+    };
+  }
+  if (state === 'trial') {
+    const end = trialEndDateText(license.trialEndsAt);
+    return {
+      name,
+      status: 'тестовый период на 3 дня',
+      detail: end ? `до ${end}` : '',
+      tone: 'trial',
+    };
+  }
+  if (state === 'blocked') return { name, status: 'доступ закрыт', detail: '', tone: 'blocked' };
+  if (PLAN_MONTHS[license.plan] && isValidDateStr(license.subEnd)) {
+    return {
+      name,
+      status: 'подписка истекла',
+      detail: `до ${formatFullDate(license.subEnd)}`,
+      tone: 'expired',
+    };
+  }
+  const end = trialEndDateText(license.trialEndsAt);
+  return {
+    name,
+    status: 'тестовый период завершён',
+    detail: end ? `до ${end}` : '',
+    tone: 'expired',
+  };
+}
+
 export function normalizeAdminRecord(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const id = Number(raw.id);
