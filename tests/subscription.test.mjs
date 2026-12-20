@@ -348,9 +348,9 @@ test('карточка профиля в настройках: имя, стат�
     name: 'Александр', status: 'свободный доступ', detail: '', tone: 'free',
   });
 
-  // Тестовый период 72 часа = 3 дня, дата окончания с 4-значным годом
+  // Тестовый период 72 часа = 3 дня, дата окончания с 4-значным годом; фамилия отбрасывается
   const trial = makeLicense({
-    name: 'Марина',
+    name: 'Марина Иванова',
     activatedAt: new Date(now - 3600_000).toISOString(),
     trialEndsAt: now + TRIAL_MS - 3600_000,
     now,
@@ -362,9 +362,9 @@ test('карточка профиля в настройках: имя, стат�
   assert.equal(trialInfo.detail, `до ${formatFullDate(addDaysStr(TODAY, 3))}`);
   assert.equal(trialInfo.tone, 'trial');
 
-  // Активная подписка: название тарифа и дата окончания
+  // Активная подписка: название тарифа и дата окончания; остаётся только имя без фамилии
   const paid = makeLicense({
-    name: 'Василий',
+    name: 'Василий Петров',
     plan: '3m',
     subStart: '2026-12-01',
     subEnd: '2027-03-01',
@@ -413,4 +413,8 @@ test('карточка профиля в настройках: имя, стат�
   const blocked = makeLicense({ name: 'Пётр', status: 'block', now, cachedAt: now });
   assert.equal(licenseAccountInfo(blocked, now).status, 'доступ закрыт');
   assert.equal(licenseAccountInfo(blocked, now).tone, 'blocked');
+
+  // Составное имя через дефис сохраняется целиком, фамилия после него — нет
+  const hyphen = makeLicense({ name: 'Анна-Мария Сидорова', now, cachedAt: now });
+  assert.equal(licenseAccountInfo(hyphen, now).name, 'Анна-Мария');
 });

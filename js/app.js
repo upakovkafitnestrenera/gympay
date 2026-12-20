@@ -87,6 +87,7 @@ import {
   parseAccessList,
   findAccessStatus,
   findAccessName,
+  firstNameFromNote,
   verifyAccessCode,
   normalizeCode,
   formatCode,
@@ -2830,8 +2831,9 @@ function showLockError(message) {
 }
 
 function currentGreetingName() {
-  if (license && license.name) return license.name;
-  return findAccessName(deviceHash, accessCodes);
+  // Только имя (первое слово) — без фамилии, как в приветствии на сплэше и в карточке профиля настроек.
+  if (license && license.name) return firstNameFromNote(license.name);
+  return firstNameFromNote(findAccessName(deviceHash, accessCodes));
 }
 
 function setAppInert() {
@@ -3833,7 +3835,7 @@ function stopSplashSpin(splash) {
 }
 
 function splashGreetingText(name) {
-  const value = typeof name === 'string' ? name.trim() : '';
+  const value = typeof name === 'string' ? firstNameFromNote(name) : '';
   return value ? `Привет, ${value}!` : 'Привет!';
 }
 

@@ -3,7 +3,7 @@
 // Валюта (₽) показывается только на банере выбора тарифа; в остальном интерфейсе — без символов валюты.
 
 import { todayStr, addMonthsStr, isValidDateStr, formatDateShort } from './logic.js';
-import { formatCode } from './codes.js';
+import { formatCode, firstNameFromNote } from './codes.js';
 import { SUPPORT_TELEGRAM, APP_URL } from './config.js';
 
 export const TRIAL_MS = 72 * 60 * 60 * 1000;
@@ -219,7 +219,7 @@ function trialEndDateText(trialEndsAt) {
  * tone — для цветового акцента: free | active | trial | expired | blocked | legacy.
  */
 export function licenseAccountInfo(license, nowMs = effectiveNow(license)) {
-  const name = license && license.name ? license.name : '';
+  const name = license && license.name ? firstNameFromNote(license.name) : '';
   if (!license) return { name, status: 'доступ по коду', detail: '', tone: 'legacy' };
   const state = licenseState(license, nowMs);
   if (state === 'free') return { name, status: 'свободный доступ', detail: '', tone: 'free' };
