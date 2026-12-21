@@ -105,6 +105,8 @@ test('нормализация лицензии и разбор ответа с�
   assert.equal(lic.trialEndsAt, now + TRIAL_MS);
   assert.equal(lic.serverNow, now);
   assert.equal(lic.cachedAt, now);
+  assert.equal(lic.onboardingDone, false);
+  assert.equal(normalizeLicense({ id: 2, status: 'open', onboardingDone: true }).onboardingDone, true);
 
   const parsed = parseLicenseResponse({
     ok: true,
@@ -120,6 +122,7 @@ test('нормализация лицензии и разбор ответа с�
       plan: 'free',
       subStart: '',
       subEnd: '',
+      onboardingDone: true,
       state: 'free',
       now,
     },
@@ -127,6 +130,7 @@ test('нормализация лицензии и разбор ответа с�
   assert.equal(parsed.id, 1);
   assert.equal(parsed.admin, true);
   assert.equal(parsed.plan, 'free');
+  assert.equal(parsed.onboardingDone, true);
   assert.equal(isAdminLicense(parsed), true);
   assert.equal(parseLicenseResponse({ ok: false, error: 'forbidden', action: 'access' }), null);
   assert.equal(parseLicenseResponse({ ok: true, license: {} }), null); // старый сервер без action

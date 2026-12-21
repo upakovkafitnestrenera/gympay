@@ -296,6 +296,22 @@ test('parseSnapshotResponse/parsePushResponse: события читаются; 
   assert.equal(pushed.events[0].updatedAt, 10);
   const pushedOld = parsePushResponse(JSON.stringify({ ok: true, v: 3, payments: [], trainings: [] }));
   assert.equal(pushedOld.events, null);
+
+  // Флаг обучения: старый сервер без onboarding_done → null, новый → boolean.
+  assert.equal(withEvents.onboardingDone, null);
+  assert.equal(pushedOld.onboardingDone, null);
+  const doneSnap = parseSnapshotResponse(
+    JSON.stringify({ ok: true, v: 3, payments: [], trainings: [], events: [], onboarding_done: true }),
+  );
+  assert.equal(doneSnap.onboardingDone, true);
+  const notDoneSnap = parseSnapshotResponse(
+    JSON.stringify({ ok: true, v: 3, payments: [], trainings: [], events: [], onboarding_done: false }),
+  );
+  assert.equal(notDoneSnap.onboardingDone, false);
+  const donePush = parsePushResponse(
+    JSON.stringify({ ok: true, v: 3, payments: [], trainings: [], events: [], onboarding_done: true }),
+  );
+  assert.equal(donePush.onboardingDone, true);
 });
 
 test('mergeSyncRecords/syncListCoveredBy: события объединяются по updatedAt, надгробие важнее', () => {

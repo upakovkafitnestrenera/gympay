@@ -121,6 +121,7 @@ import {
 } from './splash-coin.js';
 import {
   normalizeOnboardingState,
+  createCompletedOnboardingState,
   withOnboardingStep,
   completePayStatus,
   completePayEdit,
@@ -432,7 +433,7 @@ function syncPayload() {
   for (const t of deletedEvents) {
     if (!events.some((e) => e.id === t.id)) evs.push({ id: t.id, deleted: true, updatedAt: t.updatedAt });
   }
-  return { payments: pays, trainings: trains, events: evs };
+  return { payments: pays, trainings: trains, events: evs, onboardingDone: Boolean(onboardingState && onboardingState.done) };
 }
 
 function hasLocalSyncData() {
@@ -2393,6 +2394,28 @@ function saveOnboardingProgress() {
   saveOnboarding(onboardingState);
 }
 
+/** Сервер сообщил, что обучение по этому коду уже пройдено на другом устройстве. */
+function applyServerOnboardingDone() {
+  if (onboardingState.done && !onboardingState.step) return false;
+  onboardingState = createCompletedOnboardingState();
+  saveOnboarding(onboardingState);
+  if (license && !license.onboardingDone) {
+    license = { ...license, onboardingDone: true };
+    saveLicense(license);
+  }
+  syncOnboardingChrome();
+  if (onboardingActive && !locked) {
+    releaseOnboardingDate();
+    cleanupOnboardingEdit();
+    if (onboardingOverlay) {
+      onboardingOverlay.clearHolds();
+      onboardingOverlay.hide();
+    }
+    updateOnboardingOverlay();
+  }
+  return true;
+}
+
 function releaseOnboardingDate() {
   if (!onboardingDateHold) return;
   if (onboardingOverlay) {
@@ -2412,10 +2435,13 @@ function holdOnboardingDate(stepName) {
 
 function applyOnboardingState(next, { save = true } = {}) {
   const prevStep = onboardingState.step;
+  const wasDone = onboardingState.done;
   onboardingState = normalizeOnboardingState(next);
   if (onboardingState.step !== prevStep) releaseOnboardingDate();
   if (save) saveOnboardingProgress();
   syncOnboardingChrome();
+  // Обучение завершено — отправляем флаг на сервер, чтобы другие устройства с этим кодом его не повторяли.
+  if (!wasDone && onboardingState.done) markLocalChanged();
 }
 
 function setOnboardingStateAndUpdate(next) {
@@ -3340,6 +3366,7 @@ function storeLicense(next) {
   if (!normalized) return null;
   license = normalized;
   saveLicense(license);
+  if (normalized.onboardingDone) applyServerOnboardingDone();
   if (license.name) updateSplashGreeting(license.name);
   syncAdminChrome();
   updateSubscriptionUi();
@@ -3945,10 +3972,13 @@ async function doSync(ident, pullFirst) {
           // remote.events === null — старый сервер не знает о событиях: их не трогаем.
           const eventsSupported = Array.isArray(remote.events);
           const mergedEvents = eventsSupported ? mergeSyncRecords(local.events, remote.events) : null;
+          if (remote.onboardingDone === true) applyServerOnboardingDone();
+          const onboardingSupported = typeof remote.onboardingDone === 'boolean';
           const localHasExtra =
             !syncListCoveredBy(mergedPay, remote.payments) ||
             !syncListCoveredBy(mergedTrain, remote.trainings || []) ||
-            (eventsSupported && !syncListCoveredBy(mergedEvents, remote.events));
+            (eventsSupported && !syncListCoveredBy(mergedEvents, remote.events)) ||
+            (onboardingSupported && remote.onboardingDone !== true && onboardingState.done === true);
           applySyncState(buildSyncSplit(mergedPay, mergedTrain, mergedEvents));
           if (!localHasExtra) {
             syncMeta = { id: ident.id, pending: false, serverUpdatedAt: remote.updatedAt };
@@ -3980,7 +4010,14 @@ async function doSync(ident, pullFirst) {
   if (!sameIdentity()) return false;
   const seq = localSeq;
   const payload = syncPayload();
-  const res = await pushSnapshot(ident.id, ident.code, payload.payments, payload.trainings, payload.events);
+  const res = await pushSnapshot(
+    ident.id,
+    ident.code,
+    payload.payments,
+    payload.trainings,
+    payload.events,
+    payload.onboardingDone,
+  );
   if (!sameIdentity()) return false;
   if (res.ok) {
     resetSyncRetry();
@@ -3991,10 +4028,13 @@ async function doSync(ident, pullFirst) {
       const mergedTrain = mergeSyncRecords(localNow.trainings, res.trainings);
       const eventsSupported = Array.isArray(res.events);
       const mergedEvents = eventsSupported ? mergeSyncRecords(localNow.events, res.events) : null;
+      if (res.onboardingDone === true) applyServerOnboardingDone();
+      const onboardingSupported = typeof res.onboardingDone === 'boolean';
       const extra =
         !syncListCoveredBy(mergedPay, res.payments) ||
         !syncListCoveredBy(mergedTrain, res.trainings) ||
-        (eventsSupported && !syncListCoveredBy(mergedEvents, res.events));
+        (eventsSupported && !syncListCoveredBy(mergedEvents, res.events)) ||
+        (onboardingSupported && res.onboardingDone !== true && onboardingState.done === true);
       applySyncState(buildSyncSplit(mergedPay, mergedTrain, mergedEvents));
       pending = extra;
     }
@@ -4470,6 +4510,7 @@ function init() {
       playPick();
     },
   });
+  if (license && license.onboardingDone) applyServerOnboardingDone();
   syncOnboardingChrome();
   if (!syncEnabled()) legacyMode = true;
   syncAdminChrome();

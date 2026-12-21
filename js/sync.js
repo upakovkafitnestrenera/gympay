@@ -228,11 +228,13 @@ export function parseSnapshotResponse(text) {
   if (!trainings) return null;
   // Старый сервер не присылает events — null означает «события сервер не поддерживает».
   const events = Array.isArray(data.events) ? normalizeSyncEvents(data.events) : null;
+  const onboardingDone = typeof data.onboarding_done === 'boolean' ? data.onboarding_done : null;
   return {
     ok: true,
     payments,
     trainings,
     events,
+    onboardingDone,
     updatedAt:
       typeof data.updated_at === 'string' && data.updated_at.trim() ? data.updated_at.trim() : null,
   };
@@ -257,6 +259,7 @@ export function parsePushResponse(text) {
     payments,
     trainings,
     events,
+    onboardingDone: typeof data.onboarding_done === 'boolean' ? data.onboarding_done : null,
     updatedAt:
       typeof data.updated_at === 'string' && data.updated_at.trim() ? data.updated_at.trim() : null,
     count: Number.isFinite(data.count) ? data.count : payments.filter((p) => !p.deleted).length,
@@ -306,10 +309,10 @@ export async function pullSnapshot(id, code) {
  * Отправляет локальные записи (активные и надгробия) на сервер.
  * Сервер объединяет их со своим снимком и возвращает объединённый результат.
  */
-export async function pushSnapshot(id, code, payments, trainings = [], events = []) {
+export async function pushSnapshot(id, code, payments, trainings = [], events = [], onboardingDone = false) {
   if (!syncEnabled()) return { ok: false, error: 'disabled' };
   try {
-    const body = JSON.stringify({ id, code, payments, trainings, events });
+    const body = JSON.stringify({ id, code, payments, trainings, events, onboarding_done: onboardingDone === true });
     const text = await requestText(SYNC_URL.trim(), {
       method: 'POST',
       // text/plain — простой CORS-запрос без preflight, который принимает сервер.

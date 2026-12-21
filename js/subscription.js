@@ -132,6 +132,7 @@ export function normalizeLicense(raw) {
     plan: validPlan(raw.plan),
     subStart: isValidDateStr(raw.subStart) ? raw.subStart : '',
     subEnd: isValidDateStr(raw.subEnd) ? raw.subEnd : '',
+    onboardingDone: raw.onboardingDone === true,
     serverNow: Number.isFinite(serverRaw) && serverRaw > 0 ? serverRaw : Date.now(),
     cachedAt: Number.isFinite(cachedRaw) && cachedRaw > 0 ? cachedRaw : Date.now(),
   };
