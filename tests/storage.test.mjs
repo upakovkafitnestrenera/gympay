@@ -2,8 +2,15 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DATA_KEY,
+  DATA_OWNER_KEY,
   SCHEDULE_KEY,
   normalizePayment,
+  loadDataForIdentity,
+  saveDataForIdentity,
+  loadDataOwner,
+  saveDataOwner,
+  clearActiveData,
+  dataKeyForIdentity,
   normalizeTraining,
   normalizeEvent,
   normalizeTombstone,
@@ -324,4 +331,44 @@ test('лицензия: локальный кэш money.license.v1 (сохран
   assert.equal(saveLicense(null), true);
   assert.equal(loadLicense(), null);
   assert.equal(localStorage.getItem(LICENSE_KEY), null);
+});
+
+test('данные по кодам: копии в money.data.v1.<id>, активный владелец и очистка активных', () => {
+  globalThis.localStorage = makeStorage();
+  assert.equal(DATA_OWNER_KEY, 'money.dataOwner.v1');
+  assert.equal(dataKeyForIdentity(7), 'money.data.v1.7');
+  assert.equal(dataKeyForIdentity(0), '');
+  assert.equal(dataKeyForIdentity('7'), '');
+  assert.equal(loadDataOwner(), null);
+
+  const payA = normalizePayment({ id: 'a1', name: 'Анна', amount: 5000, format: '4', date: '2026-12-10', paid: true, createdAt: 10, updatedAt: 10 });
+  const payB = normalizePayment({ id: 'b1', name: 'Борис', amount: 3000, format: '8', date: '2026-12-11', paid: true, createdAt: 20, updatedAt: 20 });
+  const dataA = { version: 3, payments: [payA], trainings: [], events: [], deletedPayments: [], deletedTrainings: [] };
+  const dataB = { version: 3, payments: [payB], trainings: [], events: [], deletedPayments: [], deletedTrainings: [] };
+
+  assert.equal(saveDataForIdentity(7, dataA), true);
+  assert.equal(saveDataForIdentity(8, dataB), true);
+  assert.equal(saveDataOwner(7), true);
+  assert.equal(loadDataOwner(), 7);
+  assert.deepEqual(loadDataForIdentity(7).payments.map((p) => p.id), ['a1']);
+  assert.deepEqual(loadDataForIdentity(8).payments.map((p) => p.id), ['b1']);
+  assert.deepEqual(loadDataForIdentity(99).payments, []);
+  assert.equal(saveDataForIdentity(0, dataA), false);
+  assert.equal(loadDataForIdentity(0).payments.length, 0);
+
+  // Активный ключ и копии кодов независимы; очистка активного не удаляет копии.
+  saveData(dataA);
+  assert.equal(clearActiveData(), true);
+  assert.equal(localStorage.getItem(DATA_KEY), null);
+  assert.equal(loadData().payments.length, 0);
+  assert.deepEqual(loadDataForIdentity(7).payments.map((p) => p.id), ['a1']);
+  assert.deepEqual(loadDataForIdentity(8).payments.map((p) => p.id), ['b1']);
+
+  saveDataOwner(null);
+  assert.equal(loadDataOwner(), null);
+  assert.equal(localStorage.getItem(DATA_OWNER_KEY), null);
+  saveDataOwner('7');
+  assert.equal(loadDataOwner(), null);
+  saveDataOwner(7);
+  assert.equal(loadDataOwner(), 7);
 });

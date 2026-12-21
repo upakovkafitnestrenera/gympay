@@ -13,6 +13,7 @@ import {
 } from './logic.js';
 
 export const DATA_KEY = 'money.data.v1';
+export const DATA_OWNER_KEY = 'money.dataOwner.v1';
 export const THEME_KEY = 'money.theme';
 export const DEVICE_KEY = 'money.device.v1';
 export const DEVICE_CODE_KEY = 'money.code.v1';
@@ -172,9 +173,8 @@ function readTombstones(rawList, activeIds) {
   return out;
 }
 
-/** Загружает данные (версия 3): оплаты, отметки, события и надгробия удалений. */
-export function loadData() {
-  const empty = {
+function emptyData() {
+  return {
     version: 3,
     payments: [],
     trainings: [],
@@ -182,9 +182,13 @@ export function loadData() {
     deletedPayments: [],
     deletedTrainings: [],
   };
+}
+
+function readDataFromKey(key) {
+  const empty = emptyData();
   let parsed;
   try {
-    const text = localStorage.getItem(DATA_KEY);
+    const text = localStorage.getItem(key);
     if (!text) return empty;
     parsed = JSON.parse(text);
   } catch {
@@ -228,10 +232,10 @@ export function loadData() {
   return { version: 3, payments, trainings, events, deletedPayments, deletedTrainings };
 }
 
-export function saveData(data) {
+function writeDataToKey(key, data) {
   try {
     localStorage.setItem(
-      DATA_KEY,
+      key,
       JSON.stringify({
         version: 3,
         payments: data.payments || [],
@@ -241,6 +245,70 @@ export function saveData(data) {
         deletedTrainings: data.deletedTrainings || [],
       }),
     );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function validOwnerId(id) {
+  return Number.isInteger(id) && id > 0 ? id : null;
+}
+
+/** Ключ локальной копии данных конкретного кода доступа. */
+export function dataKeyForIdentity(id) {
+  const owner = validOwnerId(id);
+  return owner ? `${DATA_KEY}.${owner}` : '';
+}
+
+/** Загружает данные (версия 3): оплаты, отметки, события и надгробия удалений. */
+export function loadData() {
+  return readDataFromKey(DATA_KEY);
+}
+
+export function saveData(data) {
+  return writeDataToKey(DATA_KEY, data);
+}
+
+/** Сохранённые данные конкретного кода (для переключения доступа на устройстве). */
+export function loadDataForIdentity(id) {
+  const key = dataKeyForIdentity(id);
+  if (!key) return emptyData();
+  return readDataFromKey(key);
+}
+
+export function saveDataForIdentity(id, data) {
+  const key = dataKeyForIdentity(id);
+  if (!key) return false;
+  return writeDataToKey(key, data);
+}
+
+/** Код, которому принадлежат данные в активном ключе money.data.v1 (или null). */
+export function loadDataOwner() {
+  try {
+    const raw = localStorage.getItem(DATA_OWNER_KEY);
+    const id = Number(raw);
+    return validOwnerId(id);
+  } catch {
+    return null;
+  }
+}
+
+export function saveDataOwner(id) {
+  try {
+    const owner = validOwnerId(id);
+    if (owner) localStorage.setItem(DATA_OWNER_KEY, String(owner));
+    else localStorage.removeItem(DATA_OWNER_KEY);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Очистить активные данные на устройстве (копии по кодам остаются). */
+export function clearActiveData() {
+  try {
+    localStorage.removeItem(DATA_KEY);
     return true;
   } catch {
     return false;

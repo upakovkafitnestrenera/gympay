@@ -55,6 +55,11 @@ import {
 import {
   loadData,
   saveData,
+  loadDataForIdentity,
+  saveDataForIdentity,
+  loadDataOwner,
+  saveDataOwner,
+  clearActiveData,
   loadTheme,
   saveTheme,
   makeId,
@@ -224,6 +229,7 @@ let checkingCode = false;
 let appReady = false;
 let license = normalizeLicense(loadLicense());
 let licenseCheckPromise = null;
+let identityEpoch = 0;
 let legacyMode = false;
 let paywallActive = false;
 let paywallPlan = null;
@@ -286,6 +292,74 @@ function persistSchedule() {
   const ok = saveData(currentData());
   if (!ok) toast('Не удалось сохранить расписание', true);
   return ok;
+}
+
+/* ------------------- Данные по кодам доступа на устройстве ------------------- */
+
+function emptyLocalData() {
+  return {
+    version: 3,
+    payments: [],
+    trainings: [],
+    events: [],
+    deletedPayments: [],
+    deletedTrainings: [],
+  };
+}
+
+/** Подменяет данные в памяти при переключении кода; копии других кодов остаются в хранилище. */
+function applyLocalData(data, { render = true } = {}) {
+  const src = data || emptyLocalData();
+  payments = Array.isArray(src.payments) ? src.payments : [];
+  trainings = Array.isArray(src.trainings) ? src.trainings : [];
+  events = Array.isArray(src.events) ? src.events : [];
+  deletedPayments = Array.isArray(src.deletedPayments) ? src.deletedPayments : [];
+  deletedTrainings = Array.isArray(src.deletedTrainings) ? src.deletedTrainings : [];
+  selectedTrainingId = null;
+  editId = null;
+  eventEditId = null;
+  onboardingPaymentId = null;
+  onboardingEdit = null;
+  expandedContracts.clear();
+  if (render && appReady) renderCurrentPage({ scrollToData: false });
+}
+
+/**
+ * Переключает активные данные на указанный код.
+ * Данные прежнего кода сохраняются в его отдельной копии и больше не попадают
+ * в синхронизацию и на экран другого кода. adoptActive — перенос данных
+ * старой версии устройства (без раздельных копий) при входе тем же кодом.
+ */
+function switchLocalDataForIdentity(id, { adoptActive = false } = {}) {
+  const target = Number.isInteger(id) && id > 0 ? id : null;
+  if (!target) return false;
+  const owner = loadDataOwner();
+  if (owner === target) return false;
+  if (!owner && adoptActive) {
+    saveDataOwner(target);
+    saveDataForIdentity(target, currentData());
+    return false;
+  }
+  if (owner && owner !== target) saveDataForIdentity(owner, currentData());
+  const loaded = loadDataForIdentity(target);
+  applyLocalData(loaded);
+  saveData(loaded);
+  saveDataOwner(target);
+  return true;
+}
+
+/** Сохраняет данные текущего кода в его копию и очищает активные данные при выходе. */
+function archiveActiveLocalData() {
+  const ident = currentSyncIdentity();
+  const owner =
+    (ident && ident.id) ||
+    (license && Number.isInteger(license.id) && license.id > 0 ? license.id : null) ||
+    (syncMeta && Number.isInteger(syncMeta.id) && syncMeta.id > 0 ? syncMeta.id : null) ||
+    loadDataOwner();
+  if (owner) saveDataForIdentity(owner, currentData());
+  applyLocalData(emptyLocalData(), { render: false });
+  clearActiveData();
+  saveDataOwner(null);
 }
 
 /** Монотонная метка изменения записи для объединения версий с разных устройств. */
@@ -1347,7 +1421,7 @@ $('soundToggle').addEventListener('click', () => {
 
 $('logoutBtn').addEventListener('click', () => {
   const ok = confirm(
-    'Выйти на этом устройстве? Для входа снова понадобится код доступа. Оплаты, отметки тренировок и расписание сохранятся на устройстве.',
+    'Выйти на этом устройстве? Для входа снова понадобится код доступа. Оплаты, отметки тренировок и расписание этого кода сохранятся на устройстве.',
   );
   if (!ok) return;
   resetDeviceAccess();
@@ -3196,9 +3270,11 @@ function openTelegramCheck() {
 
 async function fetchFreshLicense() {
   if (!syncEnabled() || !deviceCode) return { ok: false, error: 'disabled' };
-  if (licenseCheckPromise) return licenseCheckPromise;
-  licenseCheckPromise = (async () => {
-    const res = await fetchLicense(deviceCode);
+  const code = deviceCode;
+  if (licenseCheckPromise && licenseCheckPromise.code === code) return licenseCheckPromise.promise;
+  const entry = { code, promise: null };
+  entry.promise = (async () => {
+    const res = await fetchLicense(code);
     if (res && res.ok) {
       const parsed = parseLicenseResponse(res);
       if (parsed) {
@@ -3215,9 +3291,10 @@ async function fetchFreshLicense() {
     }
     return { ok: false, error: 'request_failed' };
   })().finally(() => {
-    licenseCheckPromise = null;
+    if (licenseCheckPromise === entry) licenseCheckPromise = null;
   });
-  return licenseCheckPromise;
+  licenseCheckPromise = entry;
+  return entry.promise;
 }
 
 function storeLicense(next) {
@@ -3263,7 +3340,15 @@ function applyLicenseState() {
 }
 
 async function refreshLicenseAndApply() {
+  const codeAtStart = deviceCode;
+  const epochAtStart = identityEpoch;
+  if (!codeAtStart) return { ok: false, error: 'stale', state: 'stale' };
   const res = await fetchFreshLicense();
+  // Пока шёл запрос, устройство могло выйти из кода или войти под другим —
+  // ответ по прежнему коду не должен менять лицензию и данные нового кода.
+  if (deviceCode !== codeAtStart || identityEpoch !== epochAtStart) {
+    return { ok: false, error: 'stale', state: 'stale' };
+  }
   if (res.ok && res.license) {
     legacyMode = false;
     storeLicense(res.license);
@@ -3333,15 +3418,18 @@ async function checkPaywallNow({ auto = false } = {}) {
 }
 
 async function refreshLicenseInBackground() {
-  if (!syncEnabled() || !deviceCode || locked || licenseCheckPromise) return;
+  if (!syncEnabled() || !deviceCode || locked) return;
   await refreshLicenseAndApply();
 }
 
 function resetDeviceAccess() {
+  archiveActiveLocalData();
   saveDeviceCodeHash(null);
   saveDeviceCode(null);
   deviceHash = null;
   deviceCode = null;
+  identityEpoch += 1;
+  licenseCheckPromise = null;
   stopSyncTimers();
   syncMeta = { id: null, pending: false, serverUpdatedAt: null };
   saveSyncMeta(syncMeta);
@@ -3356,6 +3444,7 @@ function showLock(message = '') {
   deactivateOnboardingForLock();
   stopSyncTimers();
   closeEdit();
+  if (eventDialog && eventDialog.open) closeEventDialog();
   if (settingsDialog.open) closeSettings();
   if (adminPage) adminPage.closeDialogs();
   hidePaywall();
@@ -3429,16 +3518,21 @@ $('lockForm').addEventListener('submit', async (event) => {
         if (res.ok) {
           const parsed = parseLicenseResponse(res);
           if (parsed && parsed.status === 'open' && licenseState(parsed, effectiveNow(parsed)) !== 'blocked') {
-            deviceHash = hashCode(normalized);
+            const nextHash = hashCode(normalized);
+            const sameSavedCode = Boolean(deviceHash && deviceHash === nextHash);
+            deviceHash = nextHash;
             deviceCode = normalized;
             saveDeviceCodeHash(deviceHash);
             saveDeviceCode(deviceCode);
             legacyMode = false;
             storeLicense({ ...parsed, cachedAt: Date.now() });
+            identityEpoch += 1;
+            licenseCheckPromise = null;
+            switchLocalDataForIdentity(parsed.id, { adoptActive: sameSavedCode });
             syncMeta = {
-              id: license.id,
-              pending: payments.length > 0 || trainings.length > 0,
-              serverUpdatedAt: syncMeta.id === license.id ? syncMeta.serverUpdatedAt : null,
+              id: parsed.id,
+              pending: hasLocalSyncData(),
+              serverUpdatedAt: syncMeta.id === parsed.id ? syncMeta.serverUpdatedAt : null,
             };
             saveSyncMeta(syncMeta);
             input.value = '';
@@ -3471,14 +3565,20 @@ $('lockForm').addEventListener('submit', async (event) => {
     }
     const res = verifyAccessCode(value, accessCodes);
     if (res.status === 'ok') {
-      deviceHash = res.hash;
+      const nextHash = res.hash;
+      const sameSavedCode = Boolean(deviceHash && deviceHash === nextHash);
+      deviceHash = nextHash;
       deviceCode = normalizeCode(value);
       saveDeviceCodeHash(deviceHash);
       saveDeviceCode(deviceCode);
       legacyMode = true;
+      identityEpoch += 1;
+      licenseCheckPromise = null;
+      if (license && license.id !== res.id) clearLicense();
+      switchLocalDataForIdentity(res.id, { adoptActive: sameSavedCode });
       syncMeta = {
         id: res.id,
-        pending: payments.length > 0 || trainings.length > 0,
+        pending: hasLocalSyncData(),
         serverUpdatedAt: syncMeta.id === res.id ? syncMeta.serverUpdatedAt : null,
       };
       saveSyncMeta(syncMeta);
@@ -3524,7 +3624,19 @@ async function checkStoredAccess() {
     const res = await refreshLicenseAndApply();
     if (res && res.state === 'blocked') return;
     if (res && (res.ok || res.cached)) {
-      if (license && license.id) prepareSyncIdentity(license.id);
+      if (license && license.id) {
+        const switched = switchLocalDataForIdentity(license.id, { adoptActive: true });
+        if (switched) {
+          syncMeta = {
+            id: license.id,
+            pending: hasLocalSyncData(),
+            serverUpdatedAt: syncMeta.id === license.id ? syncMeta.serverUpdatedAt : null,
+          };
+          saveSyncMeta(syncMeta);
+        } else {
+          prepareSyncIdentity(license.id);
+        }
+      }
       if (license && license.name) updateSplashGreeting(license.name);
       hideLock();
       const target = launchPage(onboardingState, { lastPage: loadLastPage() });
@@ -3549,7 +3661,20 @@ async function checkStoredAccess() {
   const status = findAccessStatus(deviceHash, accessCodes);
   if (status === ACCESS_OPEN) {
     const entry = accessCodes.find((c) => c.hash === deviceHash);
-    if (entry) prepareSyncIdentity(entry.id);
+    if (entry) {
+      if (license && license.id !== entry.id) clearLicense();
+      const switched = switchLocalDataForIdentity(entry.id, { adoptActive: true });
+      if (switched) {
+        syncMeta = {
+          id: entry.id,
+          pending: hasLocalSyncData(),
+          serverUpdatedAt: syncMeta.id === entry.id ? syncMeta.serverUpdatedAt : null,
+        };
+        saveSyncMeta(syncMeta);
+      } else {
+        prepareSyncIdentity(entry.id);
+      }
+    }
     updateSplashGreeting(findAccessName(deviceHash, accessCodes));
     hideLock();
     const target = launchPage(onboardingState, { lastPage: loadLastPage() });
