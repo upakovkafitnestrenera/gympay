@@ -1,9 +1,10 @@
-// Синхронизация оплат и отметок тренировок с облачным хранилищем (doGet / doPost).
+// Синхронизация оплат, отметок тренировок и событий расписания с облачным хранилищем (doGet / doPost).
 // Версия протокола 3: каждая запись имеет updatedAt, удаления — надгробия (deleted: true);
 // несколько устройств с одним кодом объединяют изменения без потери данных.
-// РАСПИСАНИЕ (события) на сервер не отправляется. Приложение остаётся работоспособным офлайн.
+// Старый сервер может не знать о событиях (в ответе нет поля events) — тогда они
+// остаются только на устройстве и не считаются потерянными. Приложение работает офлайн.
 
-import { normalizePayment, normalizeTraining, normalizeTombstone } from './storage.js';
+import { normalizePayment, normalizeTraining, normalizeTombstone, normalizeEvent } from './storage.js';
 import { isTrainingFormat } from './logic.js';
 import { normalizeCode } from './codes.js';
 import { SYNC_URL } from './config.js';
@@ -21,6 +22,9 @@ function canonicalRecord(rec) {
   if (rec.deleted === true) return `0|${rec.id}|${rec.updatedAt || 0}`;
   if (rec.paymentId !== undefined && rec.name === undefined) {
     return `1|${rec.id}|${rec.updatedAt || 0}|${rec.paymentId}|${rec.date}|${rec.createdAt || 0}`;
+  }
+  if (rec.title !== undefined || rec.start !== undefined || rec.duration !== undefined) {
+    return `2|${rec.id}|${rec.updatedAt || 0}|${rec.title}|${rec.date}|${rec.start}|${rec.duration}|${rec.createdAt || 0}`;
   }
   return `1|${rec.id}|${rec.updatedAt || 0}|${rec.name}|${rec.amount}|${rec.format || rec.block}|${rec.block}|${rec.date}|${rec.paid}|${rec.createdAt || 0}`;
 }
@@ -82,6 +86,29 @@ export function normalizeSyncTrainings(raw, payments) {
   return out;
 }
 
+/** Нормализует массив событий расписания (активные записи и надгробия). */
+export function normalizeSyncEvents(raw) {
+  if (!Array.isArray(raw)) return null;
+  const out = [];
+  const ids = new Set();
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    if (item.deleted === true) {
+      const t = normalizeTombstone(item);
+      if (!t || ids.has(t.id)) continue;
+      ids.add(t.id);
+      out.push({ id: t.id, deleted: true, updatedAt: t.updatedAt });
+      continue;
+    }
+    const ev = normalizeEvent(item);
+    if (!ev || ids.has(ev.id)) continue;
+    if (Number.isFinite(item.updatedAt) && item.updatedAt >= 0) ev.updatedAt = item.updatedAt;
+    ids.add(ev.id);
+    out.push(ev);
+  }
+  return out;
+}
+
 /**
  * Объединяет два набора записей (локальный и удалённый) по id:
  * побеждает запись с большим updatedAt; при равенстве — детерминированно
@@ -132,7 +159,7 @@ export function syncListCoveredBy(mergedList, baseList) {
  * Разделяет объединённый список на активные записи и надгробия для локального
  * хранилища. Активные отметки без активной оплаты превращаются в надгробия.
  */
-export function splitSyncSnapshot(paymentsList, trainingsList) {
+export function splitSyncSnapshot(paymentsList, trainingsList, eventsList = []) {
   const payments = [];
   const deletedPayments = [];
   for (const rec of paymentsList || []) {
@@ -165,7 +192,22 @@ export function splitSyncSnapshot(paymentsList, trainingsList) {
       deletedTrainings.push({ id: rec.id, updatedAt: Number(rec.updatedAt) || 0 });
     }
   }
-  return { payments, trainings, deletedPayments, deletedTrainings };
+  const events = [];
+  const deletedEvents = [];
+  const deletedEventIds = new Set();
+  for (const rec of eventsList || []) {
+    if (!rec || !rec.id) continue;
+    if (rec.deleted === true) {
+      if (deletedEventIds.has(rec.id)) continue;
+      deletedEventIds.add(rec.id);
+      deletedEvents.push({ id: rec.id, updatedAt: Number(rec.updatedAt) || 0 });
+    } else {
+      const copy = { ...rec };
+      delete copy.deleted;
+      events.push(copy);
+    }
+  }
+  return { payments, trainings, deletedPayments, deletedTrainings, events, deletedEvents };
 }
 
 /**
@@ -184,10 +226,13 @@ export function parseSnapshotResponse(text) {
   if (!payments) return null;
   const trainings = normalizeSyncTrainings(data.trainings, payments);
   if (!trainings) return null;
+  // Старый сервер не присылает events — null означает «события сервер не поддерживает».
+  const events = Array.isArray(data.events) ? normalizeSyncEvents(data.events) : null;
   return {
     ok: true,
     payments,
     trainings,
+    events,
     updatedAt:
       typeof data.updated_at === 'string' && data.updated_at.trim() ? data.updated_at.trim() : null,
   };
@@ -206,10 +251,12 @@ export function parsePushResponse(text) {
   if (!payments) return null;
   const trainings = normalizeSyncTrainings(data.trainings, payments);
   if (!trainings) return null;
+  const events = Array.isArray(data.events) ? normalizeSyncEvents(data.events) : null;
   return {
     ok: true,
     payments,
     trainings,
+    events,
     updatedAt:
       typeof data.updated_at === 'string' && data.updated_at.trim() ? data.updated_at.trim() : null,
     count: Number.isFinite(data.count) ? data.count : payments.filter((p) => !p.deleted).length,
@@ -259,10 +306,10 @@ export async function pullSnapshot(id, code) {
  * Отправляет локальные записи (активные и надгробия) на сервер.
  * Сервер объединяет их со своим снимком и возвращает объединённый результат.
  */
-export async function pushSnapshot(id, code, payments, trainings = []) {
+export async function pushSnapshot(id, code, payments, trainings = [], events = []) {
   if (!syncEnabled()) return { ok: false, error: 'disabled' };
   try {
-    const body = JSON.stringify({ id, code, payments, trainings });
+    const body = JSON.stringify({ id, code, payments, trainings, events });
     const text = await requestText(SYNC_URL.trim(), {
       method: 'POST',
       // text/plain — простой CORS-запрос без preflight, который принимает сервер.

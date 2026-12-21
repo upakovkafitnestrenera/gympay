@@ -98,8 +98,65 @@ test('normalizeOnboardingState: мусор → старт с ОПЛАТ, кор�
 
   // Неизвестный шаг при отсутствии пройденных уроков — снова начало обучения.
   assert.equal(normalizeOnboardingState({ step: 'nope' }).step, 'pay_name');
-  // done пересчитывается по урокам: без них оно не может быть true.
-  assert.equal(normalizeOnboardingState({ done: true }).done, false);
+  // Завершённое обучение «липкое»: его нельзя случайно пересчитать в незавершённое.
+  const sticky = normalizeOnboardingState({ v: ONBOARDING_VERSION, done: true, step: 'pay_name' });
+  assert.equal(sticky.done, true);
+  assert.equal(sticky.step, null);
+  assert.equal(isOnboardingDone(sticky), true);
+});
+
+test('бесшумное обновление: состояние обучения прежней версии считается пройденным и не показывается снова', () => {
+  // Старая версия (v: 1) завершила обучение в прежнем наборе уроков (без новых полей) — после обновления всё открыто.
+  const oldDone = normalizeOnboardingState({
+    v: 1,
+    done: true,
+    step: null,
+    lessons: { payDone: true, trainDone: true, contractsDone: true },
+  });
+  assert.equal(oldDone.v, ONBOARDING_VERSION);
+  assert.equal(oldDone.done, true);
+  assert.equal(oldDone.step, null);
+  assert.equal(isOnboardingDone(oldDone), true);
+  assert.equal(isPageAllowed(oldDone, 'trainings'), true);
+  assert.equal(isPageAllowed(oldDone, 'payments'), true);
+  assert.equal(isPageAllowed(oldDone, 'contracts'), true);
+  assert.equal(isPageAllowed(oldDone, 'schedule'), true);
+  assert.equal(isPageAllowed(oldDone, 'instructions'), true);
+  assert.equal(isGearUnlocked(oldDone), true);
+  assert.equal(needsScheduleIntro(oldDone), false);
+  assert.equal(needsSettingsHint(oldDone), false);
+  assert.equal(enterOnboardingPage(oldDone, 'trainings', { hasTrainingPayments: true }).step, null);
+  assert.equal(enterOnboardingPage(oldDone, 'schedule').step, null);
+  assert.equal(launchPage(oldDone, { lastPage: 'schedule' }), 'schedule');
+
+  // Даже незавершённое на момент обновления состояние прежней версии больше не показывает обучающие блоки.
+  const oldPartial = normalizeOnboardingState({
+    v: 1,
+    done: false,
+    step: 'contracts_period',
+    lessons: { payDone: true, trainDone: true, contractsDone: false },
+  });
+  assert.equal(oldPartial.done, true);
+  assert.equal(oldPartial.step, null);
+  assert.equal(isOnboardingDone(oldPartial), true);
+  assert.equal(isGearUnlocked(oldPartial), true);
+  assert.equal(isPageAllowed(oldPartial, 'schedule'), true);
+  assert.equal(isPageAllowed(oldPartial, 'instructions'), true);
+
+  // Новый пользователь (ключа ещё нет) проходит обучение как обычно.
+  const fresh = normalizeOnboardingState(null);
+  assert.equal(fresh.v, ONBOARDING_VERSION);
+  assert.equal(fresh.done, false);
+  assert.equal(fresh.step, 'pay_name');
+  // Текущая версия с незавершённым обучением сохраняется.
+  const current = normalizeOnboardingState({
+    v: ONBOARDING_VERSION,
+    done: false,
+    step: 'train_mark',
+    lessons: { payDone: true },
+  });
+  assert.equal(current.done, false);
+  assert.equal(current.step, 'train_mark');
 });
 
 test('доступы в начале обучения: открыты только ОПЛАТЫ, вкладки и шестерёнка закрыты', () => {
@@ -302,17 +359,11 @@ test('ветка «только ведение»: окно в ТРЕНИРОВК
   assert.equal(isOnboardingDone(done), true);
   // Урок «только ведение» засчитан: без тренировочных форматов обучение не повторяется.
   assert.equal(enterOnboardingPage(done, 'trainings', { hasTrainingPayments: false }).step, null);
-  // Если позже добавили тренировочный формат и вернулись в ТРЕНИРОВКИ — обычное обучение со шкалой
-  // запускается, даже если КОНТРАКТЫ (и всё остальное) уже пройдены.
+  // Обучение уже завершено — повторно оно не запускается никогда (в т.ч. после обновлений).
   const later = enterOnboardingPage(done, 'trainings', { hasTrainingPayments: true });
-  assert.equal(later.step, 'train_mark');
+  assert.equal(later.step, null);
+  assert.equal(later.done, true);
   assert.equal(later.lessons.contractsDone, true);
-  // После шкалы КОНТРАКТЫ уже пройдены — повторного обучения контрактам нет, обучение завершено.
-  const laterFinish = completeTrainDate(completeTrainMark(later));
-  const laterContracts = enterOnboardingPage(laterFinish, 'contracts');
-  assert.equal(laterContracts.step, null);
-  assert.equal(laterContracts.lessons.trainDone, true);
-  assert.equal(isOnboardingDone(laterContracts), true);
 
   // А если тренировочный формат добавили ДО завершения (КОНТРАКТЫ уже пройдены, обучение завершено не полностью):
   let partial = completeContractsView(completeContractsPeriod(enterOnboardingPage(s, 'contracts')));

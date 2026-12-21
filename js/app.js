@@ -199,6 +199,7 @@ let trainings = initialData.trainings;
 let events = Array.isArray(initialData.events) ? initialData.events : [];
 let deletedPayments = Array.isArray(initialData.deletedPayments) ? initialData.deletedPayments : [];
 let deletedTrainings = Array.isArray(initialData.deletedTrainings) ? initialData.deletedTrainings : [];
+let deletedEvents = Array.isArray(initialData.deletedEvents) ? initialData.deletedEvents : [];
 let theme = loadTheme();
 let fontSize = loadFontSize();
 let soundEnabled = loadSoundEnabled();
@@ -207,7 +208,18 @@ let instructionsOrigin = null;
 let deferredInstallPrompt = null;
 let settingsHistoryPushed = false;
 let pendingSettingsNav = null;
-let onboardingState = normalizeOnboardingState(loadOnboarding());
+const storedOnboarding = loadOnboarding();
+let onboardingState = normalizeOnboardingState(storedOnboarding);
+// Сохранённое состояние прежней версии (или завершённое обучение) один раз фиксируем
+// в актуальном виде, чтобы обновления больше никогда не показывали обучающие блоки.
+if (
+  storedOnboarding &&
+  (storedOnboarding.v !== onboardingState.v ||
+    storedOnboarding.done !== onboardingState.done ||
+    storedOnboarding.step !== onboardingState.step)
+) {
+  saveOnboarding(onboardingState);
+}
 let onboardingOverlay = null;
 let onboardingActive = false;
 let onboardingPaymentId = null;
@@ -274,7 +286,7 @@ function toast(message, isError = false) {
 }
 
 function currentData() {
-  return { payments, trainings, events, deletedPayments, deletedTrainings };
+  return { payments, trainings, events, deletedPayments, deletedTrainings, deletedEvents };
 }
 
 function persist({ sync = true } = {}) {
@@ -287,11 +299,15 @@ function persist({ sync = true } = {}) {
   return true;
 }
 
-/** Сохранение изменений РАСПИСАНИЯ: только на устройстве, без отправки на сервер. */
+/** Сохранение изменений РАСПИСАНИЯ (событий): на устройстве и в автоматической синхронизации. */
 function persistSchedule() {
   const ok = saveData(currentData());
-  if (!ok) toast('Не удалось сохранить расписание', true);
-  return ok;
+  if (!ok) {
+    toast('Не удалось сохранить расписание', true);
+    return false;
+  }
+  markLocalChanged();
+  return true;
 }
 
 /* ------------------- Данные по кодам доступа на устройстве ------------------- */
@@ -304,6 +320,7 @@ function emptyLocalData() {
     events: [],
     deletedPayments: [],
     deletedTrainings: [],
+    deletedEvents: [],
   };
 }
 
@@ -315,6 +332,7 @@ function applyLocalData(data, { render = true } = {}) {
   events = Array.isArray(src.events) ? src.events : [];
   deletedPayments = Array.isArray(src.deletedPayments) ? src.deletedPayments : [];
   deletedTrainings = Array.isArray(src.deletedTrainings) ? src.deletedTrainings : [];
+  deletedEvents = Array.isArray(src.deletedEvents) ? src.deletedEvents : [];
   selectedTrainingId = null;
   editId = null;
   eventEditId = null;
@@ -365,7 +383,7 @@ function archiveActiveLocalData() {
 /** Монотонная метка изменения записи для объединения версий с разных устройств. */
 function nextUpdatedAt() {
   let max = Date.now();
-  const lists = [payments, trainings, deletedPayments, deletedTrainings];
+  const lists = [payments, trainings, events, deletedPayments, deletedTrainings, deletedEvents];
   for (const list of lists) {
     for (const rec of list) {
       if (rec && Number.isFinite(rec.updatedAt) && rec.updatedAt >= max) max = rec.updatedAt + 1;
@@ -387,8 +405,10 @@ function addTombstone(list, id, updatedAt) {
 function pruneTombstones() {
   const payIds = new Set(payments.map((p) => p.id));
   const trainIds = new Set(trainings.map((t) => t.id));
+  const eventIds = new Set(events.map((e) => e.id));
   deletedPayments = deletedPayments.filter((t) => t && t.id && !payIds.has(t.id));
   deletedTrainings = deletedTrainings.filter((t) => t && t.id && !trainIds.has(t.id));
+  deletedEvents = deletedEvents.filter((t) => t && t.id && !eventIds.has(t.id));
 }
 
 /** Активные записи + надгробия для отправки на сервер. */
@@ -401,15 +421,21 @@ function syncPayload() {
   for (const t of deletedTrainings) {
     if (!trainings.some((x) => x.id === t.id)) trains.push({ id: t.id, deleted: true, updatedAt: t.updatedAt });
   }
-  return { payments: pays, trainings: trains };
+  const evs = events.map((e) => ({ ...e }));
+  for (const t of deletedEvents) {
+    if (!events.some((e) => e.id === t.id)) evs.push({ id: t.id, deleted: true, updatedAt: t.updatedAt });
+  }
+  return { payments: pays, trainings: trains, events: evs };
 }
 
 function hasLocalSyncData() {
   return (
     payments.length > 0 ||
     trainings.length > 0 ||
+    events.length > 0 ||
     deletedPayments.length > 0 ||
-    deletedTrainings.length > 0
+    deletedTrainings.length > 0 ||
+    deletedEvents.length > 0
   );
 }
 
@@ -1117,6 +1143,7 @@ $('importFile').addEventListener('change', async () => {
     const ts = nextUpdatedAt();
     const oldPayIds = payments.map((p) => p.id);
     const oldTrainIds = trainings.map((t) => t.id);
+    const oldEventIds = events.map((e) => e.id);
 
     const seen = new Set();
     const base = ts;
@@ -1149,7 +1176,6 @@ $('importFile').addEventListener('change', async () => {
 
     payments = newPayments;
     trainings = newTrainings;
-    pruneTombstones();
 
     const seenEvents = new Set();
     events = (imported.events || [])
@@ -1159,9 +1185,13 @@ $('importFile').addEventListener('change', async () => {
         if (!ev.id || seenEvents.has(ev.id)) ev.id = makeId();
         seenEvents.add(ev.id);
         if (!ev.createdAt) ev.createdAt = base + i;
-        if (!ev.updatedAt) ev.updatedAt = ev.createdAt;
+        // Импорт заменяет расписание: события из файла получают самые свежие метки.
+        ev.updatedAt = base + newPayments.length + newTrainings.length + i + 1;
         return ev;
       });
+    const newEventIds = new Set(events.map((e) => e.id));
+    for (const id of oldEventIds) if (!newEventIds.has(id)) addTombstone(deletedEvents, id, base);
+    pruneTombstones();
 
     selectedTrainingId = null;
     expandedContracts.clear();
@@ -1901,7 +1931,7 @@ $('eventForm').addEventListener('submit', (event) => {
     return;
   }
 
-  const now = Date.now();
+  const now = nextUpdatedAt();
   if (eventEditId) {
     const ev = events.find((e) => e.id === eventEditId);
     if (!ev) {
@@ -1936,6 +1966,7 @@ $('eventDelete').addEventListener('click', () => {
   if (!ev) return;
   if (!confirm(`Удалить событие «${ev.title}»?`)) return;
   events = events.filter((e) => e.id !== ev.id);
+  addTombstone(deletedEvents, ev.id, nextUpdatedAt());
   persistSchedule();
   closeEventDialog();
   playEventDeleted();
@@ -3784,13 +3815,27 @@ function startSync() {
   startSyncPeriod();
 }
 
+/** Собирает локальное состояние из объединённого снимка; mergedEvents === null — старый сервер без событий. */
+function buildSyncSplit(mergedPay, mergedTrain, mergedEvents) {
+  const split = splitSyncSnapshot(mergedPay, mergedTrain, mergedEvents || []);
+  if (mergedEvents === null) {
+    // Сервер не поддерживает события — оставляем локальные как есть.
+    split.events = events;
+    split.deletedEvents = deletedEvents;
+  }
+  return split;
+}
+
 function applySyncState(split) {
   payments = split.payments;
   trainings = split.trainings;
   deletedPayments = split.deletedPayments;
   deletedTrainings = split.deletedTrainings;
+  if (Array.isArray(split.events)) events = split.events;
+  if (Array.isArray(split.deletedEvents)) deletedEvents = split.deletedEvents;
   pruneTombstones();
   if (selectedTrainingId && !trainings.some((t) => t.id === selectedTrainingId)) selectedTrainingId = null;
+  if (eventEditId && !events.some((e) => e.id === eventEditId)) eventEditId = null;
   saveData(currentData());
   if (!appReady || locked) return;
   renderCurrentPage({ scrollToData: false });
@@ -3813,10 +3858,14 @@ async function doSync(ident, pullFirst) {
           const local = syncPayload();
           const mergedPay = mergeSyncRecords(local.payments, remote.payments);
           const mergedTrain = mergeSyncRecords(local.trainings, remote.trainings || []);
+          // remote.events === null — старый сервер не знает о событиях: их не трогаем.
+          const eventsSupported = Array.isArray(remote.events);
+          const mergedEvents = eventsSupported ? mergeSyncRecords(local.events, remote.events) : null;
           const localHasExtra =
             !syncListCoveredBy(mergedPay, remote.payments) ||
-            !syncListCoveredBy(mergedTrain, remote.trainings || []);
-          applySyncState(splitSyncSnapshot(mergedPay, mergedTrain));
+            !syncListCoveredBy(mergedTrain, remote.trainings || []) ||
+            (eventsSupported && !syncListCoveredBy(mergedEvents, remote.events));
+          applySyncState(buildSyncSplit(mergedPay, mergedTrain, mergedEvents));
           if (!localHasExtra) {
             syncMeta = { id: ident.id, pending: false, serverUpdatedAt: remote.updatedAt };
             saveSyncMeta(syncMeta);
@@ -3847,7 +3896,7 @@ async function doSync(ident, pullFirst) {
   if (!sameIdentity()) return false;
   const seq = localSeq;
   const payload = syncPayload();
-  const res = await pushSnapshot(ident.id, ident.code, payload.payments, payload.trainings);
+  const res = await pushSnapshot(ident.id, ident.code, payload.payments, payload.trainings, payload.events);
   if (!sameIdentity()) return false;
   if (res.ok) {
     let pending = seq !== localSeq;
@@ -3855,10 +3904,13 @@ async function doSync(ident, pullFirst) {
       const localNow = syncPayload();
       const mergedPay = mergeSyncRecords(localNow.payments, res.payments);
       const mergedTrain = mergeSyncRecords(localNow.trainings, res.trainings);
+      const eventsSupported = Array.isArray(res.events);
+      const mergedEvents = eventsSupported ? mergeSyncRecords(localNow.events, res.events) : null;
       const extra =
         !syncListCoveredBy(mergedPay, res.payments) ||
-        !syncListCoveredBy(mergedTrain, res.trainings);
-      applySyncState(splitSyncSnapshot(mergedPay, mergedTrain));
+        !syncListCoveredBy(mergedTrain, res.trainings) ||
+        (eventsSupported && !syncListCoveredBy(mergedEvents, res.events));
+      applySyncState(buildSyncSplit(mergedPay, mergedTrain, mergedEvents));
       pending = extra;
     }
     syncMeta.id = ident.id;

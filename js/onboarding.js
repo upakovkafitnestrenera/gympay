@@ -1,6 +1,6 @@
 // Gym&Pay — первое обучение: чистая логика шагов/доступов и оверлей подсветки.
 
-export const ONBOARDING_VERSION = 1;
+export const ONBOARDING_VERSION = 2;
 export const CARD_REVEAL_MS = 280;
 export const CARD_LEAVE_MS = 200;
 export const EDIT_AUTOCLOSE_MS = 3000;
@@ -49,6 +49,18 @@ export function createInitialOnboardingState() {
   };
 }
 
+/** Полностью пройденное обучение: все уроки засчитаны, подсказки больше не показываются. */
+export function createCompletedOnboardingState() {
+  const lessons = emptyLessons();
+  for (const key of LESSON_KEYS) lessons[key] = true;
+  return {
+    v: ONBOARDING_VERSION,
+    done: true,
+    step: null,
+    lessons,
+  };
+}
+
 function normalizeDone(state) {
   const l = state.lessons;
   state.done = Boolean(
@@ -64,9 +76,14 @@ function normalizeDone(state) {
 /** Нормализует сохранённое состояние; null/мусор → старт обучения с ОПЛАТ. */
 export function normalizeOnboardingState(raw) {
   if (!raw || typeof raw !== 'object') return createInitialOnboardingState();
+  // Завершённое обучение и состояния прежних версий приложения считаем пройденными:
+  // обновление не должно снова показывать пользователю обучающие блоки.
+  if (raw.done === true || (typeof raw.v === 'number' && raw.v !== ONBOARDING_VERSION)) {
+    return createCompletedOnboardingState();
+  }
   const state = {
     v: ONBOARDING_VERSION,
-    done: raw.done === true,
+    done: false,
     step: ALL_STEPS.includes(raw.step) ? raw.step : null,
     lessons: emptyLessons(),
   };

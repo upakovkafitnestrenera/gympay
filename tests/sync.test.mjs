@@ -3,11 +3,13 @@ import assert from 'node:assert/strict';
 import {
   normalizeSyncPayments,
   normalizeSyncTrainings,
+  normalizeSyncEvents,
   mergeSyncRecords,
   syncListCoveredBy,
   splitSyncSnapshot,
   parseSnapshotResponse,
   parsePushResponse,
+  syncRecordEqual,
 } from '../js/sync.js';
 
 const pay = (over = {}) => ({
@@ -212,4 +214,128 @@ test('splitSyncSnapshot: раскладывает активные записи 
     { id: 't2', updatedAt: 1700000000100 },
     { id: 't3', updatedAt: 12 },
   ]);
+});
+
+const ev = (over = {}) => ({
+  id: 'e1',
+  title: 'Зал',
+  date: '2026-12-18',
+  start: 480,
+  duration: 60,
+  createdAt: 1700000000200,
+  updatedAt: 1700000000200,
+  ...over,
+});
+
+test('normalizeSyncEvents: события и надгробия, фильтрация мусора и дублей id', () => {
+  assert.equal(normalizeSyncEvents(null), null);
+  const out = normalizeSyncEvents([
+    ev(),
+    ev({ id: 'e2', title: '  Бассейн ', start: 600, duration: 90, createdAt: 0, updatedAt: 5 }),
+    ev({ id: 'e1', title: 'Дубль' }),
+    { id: 'gone', deleted: true, updatedAt: 42 },
+    { id: 'bad-tomb', deleted: true },
+    ev({ id: 'bad-start', start: 475 }),
+    ev({ id: 'bad-dur', duration: 45 }),
+    ev({ id: 'bad-date', date: '2026-02-30' }),
+    ev({ id: 'bad-title', title: '' }),
+    null,
+  ]);
+  assert.equal(out.length, 3);
+  assert.equal(out[0].title, 'Зал');
+  assert.equal(out[0].duration, 60);
+  assert.equal(out[0].updatedAt, 1700000000200);
+  assert.equal(out[1].title, 'Бассейн');
+  assert.equal(out[1].start, 600);
+  assert.equal(out[1].duration, 90);
+  assert.equal(out[1].updatedAt, 5);
+  assert.deepEqual(out[2], tomb('gone', 42));
+});
+
+test('parseSnapshotResponse/parsePushResponse: события читаются; старый сервер без events → events: null', () => {
+  const withEvents = parseSnapshotResponse(
+    JSON.stringify({
+      ok: true,
+      v: 3,
+      updated_at: '2026-12-18T10:00:00.000Z',
+      payments: [pay()],
+      trainings: [mark()],
+      events: [ev(), { id: 'eg', deleted: true, updatedAt: 70 }],
+    }),
+  );
+  assert.ok(withEvents);
+  assert.equal(withEvents.events.length, 2);
+  assert.equal(withEvents.events[0].title, 'Зал');
+  assert.deepEqual(withEvents.events[1], tomb('eg', 70));
+
+  // Сервер прежней версии (v3 без поля events): события не поддерживаются — null, а не пустой список.
+  const oldServer = parseSnapshotResponse(
+    JSON.stringify({ ok: true, v: 3, updated_at: '2026-12-18T10:00:00.000Z', payments: [pay()], trainings: [mark()] }),
+  );
+  assert.ok(oldServer);
+  assert.equal(oldServer.events, null);
+
+  // Мусор в поле events не ломает снимок, а невалидные события отбрасываются.
+  const badItems = parseSnapshotResponse(
+    JSON.stringify({ ok: true, v: 3, payments: [], trainings: [], events: [ev({ id: 'x', start: 470 }), null] }),
+  );
+  assert.ok(badItems);
+  assert.deepEqual(badItems.events, []);
+
+  const pushed = parsePushResponse(
+    JSON.stringify({
+      ok: true,
+      v: 3,
+      payments: [pay(), tomb('x', 1)],
+      trainings: [mark()],
+      events: [ev({ updatedAt: 10 })],
+    }),
+  );
+  assert.ok(pushed);
+  assert.equal(pushed.events.length, 1);
+  assert.equal(pushed.events[0].updatedAt, 10);
+  const pushedOld = parsePushResponse(JSON.stringify({ ok: true, v: 3, payments: [], trainings: [] }));
+  assert.equal(pushedOld.events, null);
+});
+
+test('mergeSyncRecords/syncListCoveredBy: события объединяются по updatedAt, надгробие важнее', () => {
+  const merged = mergeSyncRecords(
+    [ev({ id: 'a', title: 'Локальное', updatedAt: 10 }), ev({ id: 'b', title: 'Локальное', updatedAt: 20 }), tomb('c', 30)],
+    [ev({ id: 'a', title: 'Новое', updatedAt: 15 }), ev({ id: 'b', title: 'Старое', updatedAt: 5 }), ev({ id: 'c', title: 'Воскресло', updatedAt: 25 }), tomb('d', 40)],
+  );
+  assert.deepEqual(
+    merged.map((r) => [r.id, r.deleted === true ? 'deleted' : r.title, r.updatedAt]),
+    [
+      ['a', 'Новое', 15],
+      ['b', 'Локальное', 20],
+      ['c', 'deleted', 30],
+      ['d', 'deleted', 40],
+    ],
+  );
+  // Равный updatedAt: надгробие важнее активной записи (как и для оплат).
+  assert.deepEqual(mergeSyncRecords([ev({ id: 'x', updatedAt: 5 })], [tomb('x', 5)]), [tomb('x', 5)]);
+  // События не путаются с оплатами в канонической строке (тот же id — разные типы записей в разных списках).
+  assert.equal(syncRecordEqual(ev({ id: 'same' }), pay({ id: 'same' })), false);
+  // Покрытие: новое событие в объединении требует отправки.
+  const base = [ev({ id: 'a', updatedAt: 10 })];
+  assert.equal(syncListCoveredBy(base, base), true);
+  assert.equal(syncListCoveredBy([...base, ev({ id: 'b', updatedAt: 1 })], base), false);
+  assert.equal(syncListCoveredBy([ev({ id: 'a', title: 'Другое', updatedAt: 10 })], base), false);
+});
+
+test('splitSyncSnapshot: события и надгробия раскладываются по отдельным спискам', () => {
+  const snap = splitSyncSnapshot(
+    [pay({ id: 'a' })],
+    [],
+    [ev({ id: 'e1' }), tomb('e2', 12), tomb('e2', 99), null],
+  );
+  assert.deepEqual(snap.payments.map((p) => p.id), ['a']);
+  assert.deepEqual(snap.trainings, []);
+  assert.deepEqual(snap.events.map((e) => e.id), ['e1']);
+  assert.equal('deleted' in snap.events[0], false);
+  assert.deepEqual(snap.deletedEvents, [{ id: 'e2', updatedAt: 12 }]);
+  // Без третьего аргумента списки событий пустые (совместимость вызова).
+  const two = splitSyncSnapshot([], []);
+  assert.deepEqual(two.events, []);
+  assert.deepEqual(two.deletedEvents, []);
 });

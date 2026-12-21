@@ -170,6 +170,7 @@ test('loadData: отметки без оплаты и с плохой датой
     events: [],
     deletedPayments: [],
     deletedTrainings: [],
+    deletedEvents: [],
   });
 });
 
@@ -187,6 +188,12 @@ test('loadData: события расписания и надгробия чит
         { id: 'e2', title: 'Плохая', date: '2026-12-18', start: 481, duration: 60 },
         null,
       ],
+      deletedEvents: [
+        { id: 'e1', updatedAt: 1 }, // активная запись важнее надгробия
+        { id: 'eold', updatedAt: 10 },
+        { id: 'eold', updatedAt: 30 }, // берётся более свежее
+        { id: '', updatedAt: 5 },
+      ],
       deletedPayments: [
         { id: 'p1', updatedAt: 1 }, // активная запись важнее надгробия
         { id: 'old', updatedAt: 10 },
@@ -203,6 +210,7 @@ test('loadData: события расписания и надгробия чит
   assert.equal(new Set(d.events.map((e) => e.id)).size, 2);
   assert.deepEqual(d.deletedPayments, [{ id: 'old', updatedAt: 20 }]);
   assert.deepEqual(d.deletedTrainings, [{ id: 'told', updatedAt: 7 }]);
+  assert.deepEqual(d.deletedEvents, [{ id: 'eold', updatedAt: 30 }]);
 });
 
 test('saveData: пишет version 3 с оплатами, отметками, событиями и надгробиями', () => {
@@ -213,6 +221,7 @@ test('saveData: пишет version 3 с оплатами, отметками, с
     events: [{ id: 'e1', title: 'Зал', date: '2026-12-18', start: 480, duration: 60, createdAt: 1, updatedAt: 1 }],
     deletedPayments: [{ id: 'x', updatedAt: 2 }],
     deletedTrainings: [{ id: 'y', updatedAt: 3 }],
+    deletedEvents: [{ id: 'z', updatedAt: 4 }],
   };
   assert.equal(saveData(data), true);
   const raw = JSON.parse(localStorage.getItem(DATA_KEY));
@@ -222,6 +231,7 @@ test('saveData: пишет version 3 с оплатами, отметками, с
   assert.deepEqual(raw.events, data.events);
   assert.deepEqual(raw.deletedPayments, data.deletedPayments);
   assert.deepEqual(raw.deletedTrainings, data.deletedTrainings);
+  assert.deepEqual(raw.deletedEvents, data.deletedEvents);
   assert.equal(saveData({ payments: [] }), true);
   assert.deepEqual(JSON.parse(localStorage.getItem(DATA_KEY)), {
     version: 3,
@@ -230,6 +240,7 @@ test('saveData: пишет version 3 с оплатами, отметками, с
     events: [],
     deletedPayments: [],
     deletedTrainings: [],
+    deletedEvents: [],
   });
 });
 

@@ -181,6 +181,7 @@ function emptyData() {
     events: [],
     deletedPayments: [],
     deletedTrainings: [],
+    deletedEvents: [],
   };
 }
 
@@ -229,7 +230,8 @@ function readDataFromKey(key) {
   }
   const deletedPayments = readTombstones(parsed && parsed.deletedPayments, paymentIds);
   const deletedTrainings = readTombstones(parsed && parsed.deletedTrainings, markIds);
-  return { version: 3, payments, trainings, events, deletedPayments, deletedTrainings };
+  const deletedEvents = readTombstones(parsed && parsed.deletedEvents, eventIds);
+  return { version: 3, payments, trainings, events, deletedPayments, deletedTrainings, deletedEvents };
 }
 
 function writeDataToKey(key, data) {
@@ -243,6 +245,7 @@ function writeDataToKey(key, data) {
         events: data.events || [],
         deletedPayments: data.deletedPayments || [],
         deletedTrainings: data.deletedTrainings || [],
+        deletedEvents: data.deletedEvents || [],
       }),
     );
     return true;
