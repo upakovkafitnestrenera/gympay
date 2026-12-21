@@ -257,7 +257,14 @@ let syncInFlight = null;
 let syncAgain = false;
 let syncAgainPull = false;
 const SYNC_PERIOD_MS = 60000;
+const SYNC_PERIOD_JITTER_MS = 15000;
+const SYNC_RETRY_BASE_MS = 20000;
+const SYNC_RETRY_MAX_MS = 60000;
+const SYNC_RETRY_JITTER_MS = 5000;
+const LICENSE_FOCUS_REFRESH_MS = 5 * 60 * 1000;
 let syncPeriodTimer = null;
+let syncRetryDelayMs = 0;
+let lastLicenseRefreshAt = 0;
 
 const contractsPeriod = { from: null, to: null, custom: false };
 const expandedContracts = new Set();
@@ -3450,7 +3457,15 @@ async function checkPaywallNow({ auto = false } = {}) {
 
 async function refreshLicenseInBackground() {
   if (!syncEnabled() || !deviceCode || locked) return;
+  lastLicenseRefreshAt = Date.now();
   await refreshLicenseAndApply();
+}
+
+/** Обновление лицензии при возврате в приложение — не чаще раза в 5 минут. */
+async function refreshLicenseOnFocus() {
+  if (!syncEnabled() || !deviceCode || locked) return;
+  if (Date.now() - lastLicenseRefreshAt < LICENSE_FOCUS_REFRESH_MS) return;
+  await refreshLicenseInBackground();
 }
 
 function resetDeviceAccess() {
@@ -3461,6 +3476,7 @@ function resetDeviceAccess() {
   deviceCode = null;
   identityEpoch += 1;
   licenseCheckPromise = null;
+  lastLicenseRefreshAt = 0;
   stopSyncTimers();
   syncMeta = { id: null, pending: false, serverUpdatedAt: null };
   saveSyncMeta(syncMeta);
@@ -3557,6 +3573,7 @@ $('lockForm').addEventListener('submit', async (event) => {
             saveDeviceCode(deviceCode);
             legacyMode = false;
             storeLicense({ ...parsed, cachedAt: Date.now() });
+            lastLicenseRefreshAt = Date.now();
             identityEpoch += 1;
             licenseCheckPromise = null;
             switchLocalDataForIdentity(parsed.id, { adoptActive: sameSavedCode });
@@ -3790,7 +3807,7 @@ function markLocalChanged() {
   }
   syncMeta.pending = true;
   saveSyncMeta(syncMeta);
-  scheduleSync(600, false);
+  scheduleSync(1000, false);
 }
 
 function stopSyncTimers() {
@@ -3803,12 +3820,13 @@ function stopSyncTimers() {
     syncRetryTimer = null;
   }
   if (syncPeriodTimer) {
-    clearInterval(syncPeriodTimer);
+    clearTimeout(syncPeriodTimer);
     syncPeriodTimer = null;
   }
   syncTimerPull = false;
   syncAgain = false;
   syncAgainPull = false;
+  syncRetryDelayMs = 0;
 }
 
 function scheduleSync(delay = 600, pullFirst = false) {
@@ -3823,27 +3841,54 @@ function scheduleSync(delay = 600, pullFirst = false) {
   }, delay);
 }
 
+function resetSyncRetry() {
+  if (syncRetryTimer) {
+    clearTimeout(syncRetryTimer);
+    syncRetryTimer = null;
+  }
+  syncRetryDelayMs = 0;
+}
+
 function scheduleSyncRetry() {
   if (syncRetryTimer) clearTimeout(syncRetryTimer);
   if (!syncEnabled() || locked || paywallActive) return;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  if (!syncRetryDelayMs) syncRetryDelayMs = SYNC_RETRY_BASE_MS;
+  else syncRetryDelayMs = Math.min(SYNC_RETRY_MAX_MS, syncRetryDelayMs * 2);
+  const delay = syncRetryDelayMs + Math.floor(Math.random() * SYNC_RETRY_JITTER_MS);
   syncRetryTimer = setTimeout(() => {
     syncRetryTimer = null;
     if (!syncEnabled() || locked || paywallActive || !currentSyncIdentity()) return;
     if (syncMeta.pending) scheduleSync(0, false);
-  }, 20000);
+  }, delay);
+}
+
+function nextSyncPeriodDelay() {
+  return SYNC_PERIOD_MS + Math.floor(Math.random() * SYNC_PERIOD_JITTER_MS);
 }
 
 function startSyncPeriod() {
   if (syncPeriodTimer || !syncEnabled()) return;
-  syncPeriodTimer = setInterval(() => {
-    if (document.hidden || !appReady || locked || paywallActive || !syncEnabled()) return;
-    if (!currentSyncIdentity()) return;
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-    if (syncInFlight) return;
-    if (syncMeta.pending) scheduleSync(0, false);
-    else runSync(true);
-  }, SYNC_PERIOD_MS);
+  const scheduleNext = () => {
+    syncPeriodTimer = setTimeout(() => {
+      syncPeriodTimer = null;
+      if (
+        !document.hidden &&
+        appReady &&
+        !locked &&
+        !paywallActive &&
+        syncEnabled() &&
+        currentSyncIdentity() &&
+        !(typeof navigator !== 'undefined' && navigator.onLine === false) &&
+        !syncInFlight
+      ) {
+        if (syncMeta.pending) scheduleSync(0, false);
+        else runSync(true);
+      }
+      scheduleNext();
+    }, nextSyncPeriodDelay());
+  };
+  scheduleNext();
 }
 
 function startSync() {
@@ -3892,6 +3937,7 @@ async function doSync(ident, pullFirst) {
     if (!sameIdentity()) return false;
     if (localSeq === seqAtStart && !syncMeta.pending) {
       if (remote.ok) {
+        resetSyncRetry();
         if (remote.updatedAt) {
           const local = syncPayload();
           const mergedPay = mergeSyncRecords(local.payments, remote.payments);
@@ -3937,6 +3983,7 @@ async function doSync(ident, pullFirst) {
   const res = await pushSnapshot(ident.id, ident.code, payload.payments, payload.trainings, payload.events);
   if (!sameIdentity()) return false;
   if (res.ok) {
+    resetSyncRetry();
     let pending = seq !== localSeq;
     if (!pending) {
       const localNow = syncPayload();
@@ -4398,7 +4445,7 @@ document.addEventListener('visibilitychange', async () => {
     checkPaywallNow({ auto: true });
     return;
   }
-  if (syncEnabled() && deviceCode) await refreshLicenseInBackground();
+  if (syncEnabled() && deviceCode) await refreshLicenseOnFocus();
   if (locked || paywallActive) return;
   if (syncMeta.pending) scheduleSync(0, false);
   else runSync(true);
