@@ -3628,6 +3628,34 @@ $('lockForm').addEventListener('submit', async (event) => {
 });
 
 /**
+ * Входит в приложение по уже сохранённой лицензии: переключает локальные данные кода,
+ * скрывает замок, открывает целевую страницу и запускает синхронизацию.
+ */
+function enterWithStoredLicense() {
+  if (license && license.id) {
+    const switched = switchLocalDataForIdentity(license.id, { adoptActive: true });
+    if (switched) {
+      syncMeta = {
+        id: license.id,
+        pending: hasLocalSyncData(),
+        serverUpdatedAt: syncMeta.id === license.id ? syncMeta.serverUpdatedAt : null,
+      };
+      saveSyncMeta(syncMeta);
+    } else {
+      prepareSyncIdentity(license.id);
+    }
+  }
+  if (license && license.name) updateSplashGreeting(license.name);
+  hideLock();
+  const target = launchPage(onboardingState, { lastPage: loadLastPage() });
+  if (pageFromHash() !== target || location.hash !== `#${target}`) {
+    history.replaceState(null, '', `#${target}`);
+  }
+  route();
+  startSync();
+}
+
+/**
  * Проверяет доступ устройства: сначала сервер (лицензия, тест, подписка),
  * затем при недоступности/старой версии сервера — локальный список access.json.
  */
@@ -3652,6 +3680,16 @@ async function checkStoredAccess() {
   runSplash({ name: currentGreetingName() });
 
   if (syncEnabled()) {
+    // Сохранённая лицензия уже есть — не ждём ответ сервера (он может отвечать
+    // несколько секунд или быть временно занят): сразу открываем приложение,
+    // а доступ обновляем в фоне. Если доступ закрыт/истёк — банер или замок
+    // показывает applyLicenseState().
+    if (license && license.id && licenseState(license, effectiveNow(license)) !== 'blocked') {
+      applyLicenseState();
+      enterWithStoredLicense();
+      refreshLicenseInBackground();
+      return;
+    }
     const res = await refreshLicenseAndApply();
     if (res && res.state === 'blocked') return;
     if (res && (res.ok || res.cached)) {
