@@ -983,22 +983,26 @@
     {
       "id": 164,
       "hash": "7ddf5e5a8d58f948a2557057a0b47629713fdb968b8ca8f4bf498d6c151ef361",
-      "status": "open"
+      "status": "open",
+      "name": "Татьяна"
     },
     {
       "id": 165,
       "hash": "7fe7c4e13ae8cf0dc0103f099aac6551079665e8817a83827eab5384f544b713",
-      "status": "open"
+      "status": "open",
+      "name": "Антон"
     },
     {
       "id": 166,
       "hash": "6f8faab3f84f7e2a3737e674bf77b7a4fb8d42aac1b848219f892494e1c52953",
-      "status": "open"
+      "status": "open",
+      "name": "Тигран"
     },
     {
       "id": 167,
       "hash": "35b219f8a1a934ead1ec41c6834d10f3f460747ac9a87d92fc17b6eb9ccb5f46",
-      "status": "open"
+      "status": "open",
+      "name": "Иван"
     },
     {
       "id": 168,
